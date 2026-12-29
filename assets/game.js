@@ -1,3 +1,52 @@
+// A compact fillet for solid props. The same 24 corners as a hard cube, with
+// flat centres and interpolated normals over the connecting bevel strips.
+const bevelCache=new Map()
+function softBox(plain,w,h,d){
+    const small=Math.min(w,h,d),big=Math.max(w,h,d)
+    if(!(small>.044)||big>32||big>small*42)return plain
+    const radius=Math.min(.092,.128*small)
+    const dimensions=[w,h,d],steps=dimensions.map(size=>Math.max(1,Math.round(96*radius/size)))
+    const key=steps.join('-')
+    if(bevelCache.has(key))return bevelCache.get(key)
+    const vertices=[],normals=[],uv=[],triangles=[]
+    const sign=(i,j)=>(i&(1<<j))?1:-1
+    for(let i=0;i<8;i++){
+        for(let axis=0;axis<3;axis++){
+            for(let j=0;j<3;j++){
+                vertices.push(sign(i,j)*(.5-(j===axis?0:steps[j]/96)))
+                normals.push(j===axis?sign(i,j):0)
+            }
+            uv.push((sign(i,(axis+1)%3)+1)/2,(sign(i,(axis+2)%3)+1)/2)
+        }
+    }
+    function tri(i,j,k){
+        const p=n=>new T.Vector3().fromArray(vertices,3*n)
+        const a=p(i),n=p(j).sub(a).cross(p(k).sub(a))
+        if(n.dot(a)<0)triangles.push(i,k,j)
+        else triangles.push(i,j,k)
+    }
+    function quad(a,b,c,d){tri(a,b,c);tri(a,c,d)}
+    for(let j=0;j<3;j++){
+        const a=(j+1)%3,b=(j+2)%3
+        for(let side of [0,1<<j]){
+            const u=side*3+j,v=(1<<a)*3,t=(1<<b)*3
+            quad(u,u+v,u+v+t,u+t)
+        }
+        for(let i=0;i<8;i++)if(!(i&(1<<j))){
+            const u=i*3,v=(i|(1<<j))*3
+            quad(u+a,v+a,v+b,u+b)
+        }
+    }
+    for(let i=0;i<24;i+=3)tri(i,i+1,i+2)
+    const geometry=new T.BufferGeometry()
+    geometry.setAttribute('position',new T.Float32BufferAttribute(vertices,3))
+    geometry.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
+    geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    geometry.setIndex(triangles)
+    bevelCache.set(key,geometry)
+    return geometry
+}
+
 'use strict'
 const T=THREE,$=s=>document.getElementById(s),pi=Math.PI,tau=2*pi,{sin,cos,hypot,abs,min,max,round}=Math
 const clip=(v,a,b)=>min(b,max(a,v)),mix=(a,b,t)=>a+(b-a)*t,dist=(a,b)=>hypot(a.x-b.x,a.z-b.z),v3=(...a)=>new T.Vector3(...a),pick=(arr,i)=>arr[((i%arr.length)+arr.length)%arr.length]
@@ -49,7 +98,7 @@ function shape(p,geo,c,x,y,z,dx,dy,dz,r=0,rx=0,rz=0){
     p.add(a);return a
 }
 const cube=new T.BoxGeometry(),icos=[new T.IcosahedronGeometry(1,0),new T.IcosahedronGeometry(1,1),new T.IcosahedronGeometry(1,2)],panel=new T.PlaneGeometry()
-function box(p,c,...args){return shape(p,cube,c,...args)}
+function box(p,c,...args){return shape(p,softBox(cube,args[3],args[4],args[5]),c,...args)}
 function ball(p,c,x,y,z,a,b=a,d=a,n=1){return shape(p,icos[n],c,x,y,z,a,b,d)}
 function tube(p,c,x,y,z,a,h,b=a,n=12,rx=0,rz=0){
     const key=n+'/'+(a/b).toFixed(3)
@@ -377,7 +426,7 @@ function asphalt(s){
         spec.set(model.d+.037,model.w*.652,driving&&(pressed('down')||pressed('emergency'))?1.89:.573)
         bodyColor.setHex(model.color)
         carImage.value.copy(vehicle);carTint.value.copy(bodyColor)
-        carSize.value.set(model.w,model.d,auto.id===6?3.04:auto.id===2?2.36:auto.id>=4?1.19:auto.id===1?1.82:1.492)
+        carSize.value.set(model.w,model.d,auto.id===BUS_ID?3.04:model.h?model.h:auto.id===2?2.36:auto.id>=4?1.19:auto.id===1?1.82:1.492)
     }
     material.onBeforeCompile=shader=>{
         shader.uniforms.vehicle={value:vehicle}
@@ -2758,8 +2807,14 @@ const models=[
  {kind:'SUV',title:'Скала',sub:'Кроссовер',color:0xeb6f32,price:8500,cap:113,acc:6.25,turn:2.73,w:1.12,d:2.42,text:'Быстрый разгон и устойчивость. За экскурсии платят на 30% больше.'},
  {kind:'Van',title:'Вояж',sub:'Микроавтобус',color:0xc2dcdf,price:12900,cap:85,acc:4.06,turn:3.18,w:1.16,d:2.76,text:'Длинная база и просторный салон. На 40% больше за такси и техпомощь.'}, 
  {kind:'GT',title:'Гранит',sub:'Маслкар',color:0xe8931a,price:24500,cap:164,acc:7.55,turn:2.99,w:1.04,d:2.49,text:'Длинный капот, двойные фары и широкая колея. Мощный старт, на входе в поворот нужно сбрасывать скорость.'},
- {kind:'Vega',title:'Вега',sub:'Суперкар',color:0x8dd42f,price:62400,cap:242,acc:11.87,turn:2.54,w:1.1,d:2.4,text:'Клиновидный кузов, боковые воздухозаборники и резкий разгон. Самая быстрая машина в салоне.'},
- {kind:'Rally',title:'Комета',sub:'Ретро-купе',color:0xe32024,price:47800,cap:207,acc:9.75,turn:2.41,w:1.04,d:2.23,text:'Классическое купе с большим антикрылом и мотором под жалюзи. Короткая база для быстрых поворотов.'}
+ {kind:'Vega',title:'Вега',sub:'Суперкар',color:0x8dd42f,price:62400,cap:242,acc:11.87,turn:2.54,w:1.1,d:2.4,text:'Клиновидный кузов, боковые воздухозаборники и резкий разгон.'},
+ {kind:'Rally',title:'Комета',sub:'Ретро-купе',color:0xe32024,price:47800,cap:207,acc:9.75,turn:2.41,w:1.04,d:2.23,text:'Классическое купе с большим антикрылом и мотором под жалюзи. Короткая база для быстрых поворотов.'},
+ {kind:'AE86',short:'AE86',title:'Toyota AE86',sub:'Trueno · RWD',color:0xf1eddc,price:54500,cap:199,acc:8.38,turn:2.4,w:.939,d:2.22,h:1.35,curve:.0058,brakes:9.66,text:'Панда с подъёмными фарами. Форсированный 4A-GE, короткая главная пара и регулируемая подвеска.'},
+ {kind:'R34',short:'R34',title:'Nissan Skyline R34',sub:'GT-R · AWD',color:0x1759de,price:162000,cap:285,acc:13.6,turn:2.67,w:1.045,d:2.41,h:1.36,curve:.0047,brakes:11.2,text:'RB26 с двумя турбинами, увеличенный интеркулер, шестипоршневые тормоза и высокое антикрыло.'},
+ {kind:'R32',short:'R32',title:'Nissan Skyline R32',sub:'GT-R · AWD',color:0x475368,price:112000,cap:256,acc:11.92,turn:2.616,w:1.023,d:2.377,h:1.345,curve:.005,brakes:10.4,text:'Две турбины, прямоточный выпуск, кованые диски и заниженная подвеска. Лёгкое купе для быстрых дуг.'},
+ {kind:'R35',short:'GT-R',title:'Nissan GT-R R35',sub:'V6 Twin Turbo · AWD',color:0xc41c37,price:239000,cap:321,acc:16.05,turn:2.782,w:1.083,d:2.46,h:1.38,curve:.0044,brakes:11.9,text:'Усиленная трансмиссия, спортивная прошивка, карбоновый сплиттер и четыре выпускных патрубка.'},
+ {kind:'MarkII',short:'Mark II',title:'Toyota Mark II',sub:'Tourer V · RWD',color:0xc7d7de,price:83900,cap:231,acc:10.39,turn:2.73,w:1.01,d:2.482,h:1.413,curve:.0055,brakes:10.18,text:'X100 с турбомотором 1JZ, блокировкой дифференциала, койловерами и низким спойлером.'},
+ {kind:'Zonda',short:'Zonda',title:'Pagani Zonda',sub:'V12 · RWD',color:0xf39c0b,price:985000,cap:355,acc:17.1,turn:2.724,w:1.114,d:2.38,h:1.18,curve:.00405,brakes:12.45,text:'Карбоновый аэродинамический комплект, керамические тормоза, титановый выпуск и гоночная подвеска.'}
 ]
 const realty=[
  {name:'Дом на Садовой',place:'Садовая, 8',x:-32,z:14,yaw:pi,price:0,desc:'Твоя первая квартира. Все покупки для дома и коллекция локомотивов остаются здесь.'},
@@ -2767,6 +2822,24 @@ const realty=[
  {name:'Зимний сад',place:'Зелёный бульвар, 3',x:-160,z:208,yaw:pi,price:28500,desc:'Светлая квартира рядом с парком. Большая кухня, домашняя оранжерея и стол для работы с цветами.'}
 ]
 account.garage??=[true,false,false];while(account.garage.length<models.length)account.garage.push(false);account.motor??=0
+
+const BUS_ID=models.length
+const shades=[[0xefede6,'Жемчуг'],[0x202534,'Графит'],[0x195cd7,'Кобальт'],[0xb90e20,'Рубин'],[0xff981f,'Янтарь'],[0x008e77,'Нефрит'],[0x8048be,'Аметист']]
+account.paintwork??={}
+for(const m of models){
+    m.baseColor=m.color
+    const saved=account.paintwork[m.kind]
+    if(Number.isInteger(saved)&&shades[saved-1])m.color=shades[saved-1][0]
+}
+if(!Number.isInteger(account.motor)||!models[account.motor]||!account.garage[account.motor])account.motor=0
+function respray(i,n){
+    const m=models[i]
+    if(!m||n<0||n>shades.length)return
+    m.color=n?shades[n-1][0]:m.baseColor
+    account.paintwork[m.kind]=n
+    for(const car of [vehicleCache[i],driveCars[i]])if(car)courier.recoat(car,m)
+    save();dealer(i)
+}
 account.estate??=[true,false,false];account.residence??=0
 account.weekend??={trips:0,income:0,meters:0}
 const auto={speed:0,steer:0,acc:0,wheels:[],body:null,id:-1}
@@ -2881,7 +2954,7 @@ function mountReflection(car){
     })
     showStage.add(ghost)
 }
-function dealer(i=account.motor,ask=false){
+function dealer(i=account.motor>=6?account.motor:6,ask=false){
     preload();mountShowcase()
     if(item!==i||overlay!=='dealer')Object.assign(exhibit,{angle:.81,hold:elapsed+1.23,id:null})
     item=i;confirmed=ask;const m=models[i]
@@ -2891,10 +2964,16 @@ function dealer(i=account.motor,ask=false){
     renderer.shadowMap.needsUpdate=true
     const price=account.garage[i]?'В гараже':rub(m.price)
     const tail=account.garage[i]?btn('takeCar','Сесть за руль','yellow'):account.cash>=m.price?btn(ask?'confirmCar':'buyCar',(ask?'Подтвердить · ':'Купить · ')+price,'yellow'):'<p class="bad">Не хватает '+rub(m.price-account.cash)+'</p>'
-    openMenu('dealer','<small>Автосалон　/　'+rub(account.cash)+'</small><h1>'+m.title+'</h1><div class="options">'+models.map((a,j)=>btn('auto'+j,a.title,i===j?'chosen':'')).join('')+'</div>'+
-        '<div class="tour">'+row(m.sub,price,'earned')+row('Макс. скорость',m.cap+' км/ч')+'</div><p>'+m.text+'</p>'+tail+
-        (ask?'':btn('ownDealer',deeds.motors?'Мой автосалон · Касса':'Автосалон как бизнес','showTrade'))+
-        (ask?btn('auto'+i,'Отмена'):btn('leaveSalon','Назад')))
+    const selected=account.paintwork[m.kind]||0, first=i>=6?6:0
+    const tabs='<div class="fleetTabs">'+btn('auto6','Новинки',first?'chosen':'')+btn('auto0','Классика',first?'':'chosen')+'</div>'
+    const choices=models.slice(first,first+6).map((a,j)=>btn('auto'+(first+j),a.short||a.title,i===first+j?'chosen':'')).join('')
+    const palette=[[m.baseColor,'Исходный цвет'],...shades].map(([color,label],n)=>
+        '<button class="paintChip" data-cmd="respray'+n+'" aria-label="'+label+'" title="'+label+'" aria-pressed="'+(selected===n)+'" style="--swatch:#'+color.toString(16).padStart(6,'0')+'"></button>').join('')
+    openMenu('dealer','<small>Автосалон　/　'+rub(account.cash)+'</small>'+
+        (ask?'':tabs+'<div class="options">'+choices+'</div>')+
+        '<h1>'+m.title+'</h1><div class="tour">'+row(m.sub,price,'earned')+row('Макс. скорость',m.cap+' км/ч')+'</div>'+
+        (ask?'':(first?'<div class="tuneNote">Тюнинг включён</div>':'')+'<p>'+m.text+'</p><div class="paints">'+palette+'</div>')+tail+
+        (ask?btn('auto'+i,'Отмена'):'<div class="salonLinks">'+btn('ownDealer',deeds.motors?'Моя касса':'Бизнес автосалона','showTrade')+btn('leaveSalon','Назад')+'</div>'))
 }
 function realtor(i=account.residence,ask=false){
     preload();item=i;confirmed=ask
@@ -2917,7 +2996,7 @@ function present(){
         const a=showroomAngle(),offset=$('modal').getBoundingClientRect().right/innerWidth
         const original=eye.fov;eye.fov=33;eye.updateProjectionMatrix()
         const angularWidth=.249*eye.aspect*(1-offset)
-        const r=max(item===2?8.3:7.01,[2.67,2.78,3.396,2.876,2.781,2.639][item]*hypot(1,1/angularWidth))
+        const r=max(item===2?8.3:7.01,(models[item].h?models[item].d+.346:[2.67,2.78,3.396,2.876,2.781,2.639][item])*hypot(1,1/angularWidth))
         eye.position.set(sin(a)*r,item===2?2.26:item>=4?1.563:1.886,-cos(a)*r)
         eye.lookAt(0,item===2?1.21:item>=4?.654:.84,0)
         // Shift the principal point, so a long hood doesn't stretch near the edge.
@@ -3043,10 +3122,11 @@ function leisureCommands(code){
     const n=Number(code.slice(-1))
     if(code==='leisure')leisureMenu()
     else if(code==='driveCar')seat(true)
-    else if(code==='salon')dealer()
+    else if(code==='salon')dealer(account.motor>=6?account.motor:6)
     else if(code==='realty')realtor()
     else if(code==='leaveSalon')closeLeisure()
-    else if(/^auto[0-5]$/.test(code))dealer(n)
+    else if(/^auto\d+$/.test(code)&&models[Number(code.slice(4))])dealer(Number(code.slice(4)))
+    else if(/^respray[0-7]$/.test(code)&&overlay==='dealer'&&!confirmed)respray(item,n)
     else if(code==='buyCar')dealer(item,true)
     else if(code==='buyFlat')realtor(item,true)
     else if(/^flat[012]$/.test(code))realtor(n)
@@ -3146,7 +3226,7 @@ function autoStep(dt){
     const halt=pressed('emergency')||braking&&v>0||gas&&v<0
     let speed
     if(halt){
-        speed=sign(v)*max(0,abs(v)-dt*(pressed('emergency')?13.5:8.43))
+        speed=sign(v)*max(0,abs(v)-dt*(pressed('emergency')?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)))
         auto.acc=0
     }else if(gas||braking){
         auto.acc=mix(auto.acc,gas?m.acc: -3.25,1-exp(-dt*5.2))
@@ -3155,7 +3235,8 @@ function autoStep(dt){
         speed=sign(v)*max(0,abs(v)-dt*(1.46+abs(v)*.043));auto.acc=0
     }
     if(abs(speed)>6.45&&metro.project(p).d>7.15)speed=sign(speed)*max(6.45,abs(speed)-dt*10)
-    const a=auto.steer*.568/(1+([.0074,.0074,.0074,.0079,.0049,.0057,.0068][auto.id])*speed*speed)
+    const damp=auto.id===BUS_ID?.0068:m.curve??[.0074,.0074,.0074,.0079,.0049,.0057][auto.id]??.0074
+    const a=auto.steer*.568/(1+damp*speed*speed)
     const yaw=p.yaw+Math.tan(a)*speed*dt/m.turn
     const ds=dt*speed,dx=sin(yaw),dz=-cos(yaw),x=p.x+dx*ds,z=p.z+dz*ds
     let blocked=false
@@ -3195,12 +3276,12 @@ function driveCamera(){
     const p=walker,a=p.yaw+orbit,x=sin(a),z=-cos(a),y=auto.height||0
     const high=driveView===2
     if(driveView===1){
-        eye.position.set(p.x+sin(p.yaw)*1.47,1.42+y+(auto.id===6?1.98:auto.id===2?.62:auto.id===1?.26:auto.id>=4?-.291:0),p.z-cos(p.yaw)*1.47)
+        eye.position.set(p.x+sin(p.yaw)*1.47,1.42+y+(auto.id===BUS_ID?1.98:models[auto.id].h?models[auto.id].h-1.534:auto.id===2?.62:auto.id===1?.26:auto.id>=4?-.291:0),p.z-cos(p.yaw)*1.47)
         eye.rotation.set(-.073,-a,0,'YXZ')
     }else{
-        let d=high?10.3:(auto.id===6?12.54:7.85)+abs(auto.speed)*.043,h=high?12.49:auto.id===6?5.39:3.58
+        let d=high?10.3:(auto.id===BUS_ID?12.54:7.85)+abs(auto.speed)*.043,h=high?12.49:auto.id===BUS_ID?5.39:3.58
         for(let i=1.5;i<d;i+=.3)if(blockedCity(p.x-x*i,p.z-z*i,.09)){d=i-.27;h=max(3.2,h);break}
-        if(auto.id===6&&d<7.45)h=max(h,7.7+(7.45-d)*.27)
+        if(auto.id===BUS_ID&&d<7.45)h=max(h,7.7+(7.45-d)*.27)
         eye.position.set(p.x-x*d,h+y,p.z-z*d)
         eye.lookAt(p.x+x*2.25,1.08+y,p.z+z*2.25)
     }
@@ -3211,7 +3292,7 @@ function carInfo(){
     text('where',task?.id===4?'Автобус № '+task.line.num+' · '+(task.stage+1)+' / '+task.steps.length:task?.id===3?'Такси · '+task.name+' · '+(task.stage?'Высадка':'Подача'):task?sideJobs[task.id].title+'　·　'+(task.stage+1)+' / '+task.steps.length:'Свободная поездка')
     text('time',timeText(360+minute))
     text('carSpeed',round(abs(auto.speed)*3.6));text('gear',stopped?'P':auto.speed<0?'R':'D')
-    text('next',goal?goal.name+' · '+round(dist(p,goal))+' м':models[auto.id].title+'　·　'+km(account.weekend.meters))
+    text('next',goal?goal.name+' · '+round(dist(p,goal))+' м':motorSpec().title+'　·　'+km(account.weekend.meters))
     const d=goal?dist(p,goal):Infinity
     let subtitle=task?task.id===1?'До премии · '+max(0,ceil(110-task.seconds))+' с':d<=8.3?'Остановись у метки':'Остановись в отмеченной зоне':goal?d<17?'Ты на месте · припаркуйся':'Следуй по линии на карте':'Задания в меню «Поездка»'
     if(task?.id===3&&d>8.3)subtitle=task.stage?'До премии · '+max(0,ceil(task.limit-task.seconds))+' с  /  '+rub(task.fee):'Забери пассажира у тротуара'
@@ -4838,7 +4919,7 @@ function sideRoute(id){
 }
 
 const busSpec={title:'Городской автобус',d:4.65,w:1.248,cap:69,turn:4.23,acc:3.36,color:0x00a4a1}
-const motorSpec=()=>auto.id===6?busSpec:models[auto.id]
+const motorSpec=()=>auto.id===BUS_ID?busSpec:models[auto.id]
 const busLines=[
  {num:'12',name:'Через центр',fare:3900,stops:[7,0,1,3,28],tint:0x009b94},
  {num:'24',name:'Вдоль реки',fare:5900,stops:[17,24,18,8,3,10,26],tint:0xd54d28},
@@ -4987,7 +5068,7 @@ function runBus(id){
     enterStreet('bus',true)
     const body=busFleet[id]??=makeBus(line)
     auto.body?.o.removeFromParent()
-    parkedCar=null;auto.id=6;auto.body=body;boulevard.add(body.o)
+    parkedCar=null;auto.id=BUS_ID;auto.body=body;boulevard.add(body.o)
     driving=walker.auto=true;driveView=0;orbit=0
     busSpec.color=line.tint
     const steps=line.stops.map(i=>[...cabStops[i],'Открыть двери'])
@@ -5557,7 +5638,7 @@ function shape(p,geo,c,x,y,z,dx,dy,dz,r=0,rx=0,rz=0){
     p.add(a);return a
 }
 const cube=new T.BoxGeometry(),icos=[new T.IcosahedronGeometry(1,0),new T.IcosahedronGeometry(1,1),new T.IcosahedronGeometry(1,2)],panel=new T.PlaneGeometry()
-function box(p,c,...args){return shape(p,cube,c,...args)}
+function box(p,c,...args){return shape(p,softBox(cube,args[3],args[4],args[5]),c,...args)}
 function ball(p,c,x,y,z,a,b=a,d=a,n=1){return shape(p,icos[n],c,x,y,z,a,b,d)}
 function tube(p,c,x,y,z,a,h,b=a,n=12,rx=0,rz=0){
     const key=n+'/'+(a/b).toFixed(3)
@@ -6877,7 +6958,7 @@ function displayHall(block){
     box(fittings,0x31393f,0,3.06,13.432,33,.206,6.923)
     for(let k of [-1,1]){
         for(let i=0;i<2;i++){
-            const x=(5.312+i*6.92)*k,model=models[k>0?i+3:5-i*4]
+            const x=(5.312+i*6.92)*k,model=models[k>0?i+6:11-i*2]
             let car=sedan(model.kind,model.color,true)
             car.o.position.set(x,.236,13.51);car.o.rotation.y=k*(i?.951:1.381)
             car.o.traverse(m=>{m.castShadow=false})
@@ -7166,7 +7247,10 @@ function detailedCart(id,c){
     stockGeometry[id+c]=g;return g
 }
 function registration(kind,parent){
-    const [y,z,name]=({Sedan:[2.394,.452,'М 204 ТР'],SUV:[2.504,.526,'Е 318 НА'],Van:[3.119,.565,'С 716 ОК'],GT:[2.604,.384,'А 530 НК'],Vega:[2.502,.273,'Р 720 МТ'],Rally:[2.34,.295,'В 480 ТХ']})[kind]
+    const [y,z,name,rearZ=z]=({Sedan:[2.394,.452,'М 204 ТР'],SUV:[2.504,.526,'Е 318 НА'],Van:[3.119,.565,'С 716 ОК'],GT:[2.604,.384,'А 530 НК'],Vega:[2.502,.273,'Р 720 МТ'],Rally:[2.34,.295,'В 480 ТХ'],
+    AE86:[2.232,.419,'А 086 ЕК',.461],R34:[2.413,.458,'Р 034 НС',.478],
+    R32:[2.386,.403,'Р 032 НС',.468],R35:[2.467,.395,'Р 035 НС',.482],
+    MarkII:[2.492,.421,'М 100 КТ',.455],Zonda:[2.356,.245,'С 012 РА',.379]})[kind]
     const m=currentMaterials.get(kind)||canvasMat(384,88,(c,w,h)=>{
         c.fillStyle='#f6faf1';c.fillRect(0,0,w,h)
         c.fillStyle='#142332';c.font='bold 61px Arial';c.fillText(name,8,66,273)
@@ -7175,7 +7259,7 @@ function registration(kind,parent){
         c.fillStyle='#124f9e';c.fillRect(342,61,31,6);c.fillStyle='#cc372a';c.fillRect(342,67,31,6)
     },false)
     currentMaterials.set(kind,m)
-    for(const k of [-1,1])face(parent,m,0,z,k*y,.469,.107,k>0?0:pi)
+    for(const k of kind==='Zonda'?[1]:[-1,1])face(parent,m,0,k>0?rearZ:z,k*y,.469,.107,k>0?0:pi)
 }
 
 const yellow=0xffb20a,teal=0x106267,chrome=0x98b5bd,tire=0x18202d
@@ -7929,6 +8013,7 @@ return {
   frame:tick,
   city(){if(!world)makeCity();world.userData.half=[310,508];return world},
   sedan,
+  recoat(car,m){car.shell.children[0].geometry=detailedCart(m.kind,m.color)},
   marketView(v){for(const a of drivers)if(Math.abs(a.o.position.x-v.x)<9&&Math.abs(a.o.position.z-v.z)<11)a.o.visible=false},
   driverNear(x,z){return unsafeCar(x,z)},
   agent(i=2){return displayPerson(i)},
@@ -7972,7 +8057,7 @@ function mesh(p,geo,mat,x=0,y=0,z=0){
 const cube=new T.BoxGeometry(),plain={}
 function box(p,c,x,y,z,w,h,d){
     const m=typeof c==='object'?c:(plain[c]??=new T.MeshLambertMaterial({color:c}))
-    const obj=mesh(p,cube,m,x,y,z);obj.scale.set(w,h,d);return obj
+    const obj=mesh(p,softBox(cube,w,h,d),m,x,y,z);obj.scale.set(w,h,d);return obj
 }
 const basic=(c)=>new T.MeshBasicMaterial({color:c})
 function environment(studio){
