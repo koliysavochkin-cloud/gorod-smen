@@ -3476,6 +3476,8 @@ function guideStreet(){
 }
 let mapDue=0
 
+const vehicleSources=[["Mazda 6 Sport","Mazda 6 Sport","David_Holiday","c551bd5dbfa84d2eb5bc8ddd60536d2f"],["Audi Q7","2015 Audi Q7","razor24","65917c52e0b24f1289126128600ed7aa"],["Mercedes-Benz Sprinter","Mercedes Sprinter Passenger","kuwalol93","d3029b62317c4956bd0a28140ffef83d"],["Dodge Challenger SRT","( FREE ) Dodge Challenger SRT","SDC PERFORMANCE™️","38a1fd572beb433fa2d26d8c1070c8fa"],["Lamborghini Aventador SVJ","Lamborghini Aventador SVJ SDC ( FREE )","SDC PERFORMANCE™️","784e4656aca649cca55d6b18740a19b2"],["Ferrari F40","Low-poly car \"Ferrari F40\"","Lol4ick","e5ab3158e8494104a0f01b4f5683ccf2"],["Toyota AE86 Trueno","Toyota AE86 Sprinter Trueno Zenki","Martin Trafas","a5737bf3cc9b4179a6e5ebe173ff70d9"],["Nissan Skyline R34","Nissan Skyline R34 GT-R","Lexyc16","ff8fb2251dfa4bb9979e7022c5a6666c"],["Nissan Skyline R32","Nissan skyline r32 gt-r (improved)","Dan_man5000","81b21ffb76854051923c5c6425c79d2d"],["Nissan GT-R R35","Nissan Gt-r","Red","29516e2e739c44b8a6edf2ca87d780d7"],["Toyota Mark II JZX100","Toyota Mark II Jzx100","own.guest","383483429d0e43378b7e049804b08fc4"],["Pagani Zonda Revolución","Pagani Zonda Revolucion","Yuniesque","86a9a131abc74ceea43608851c759cc6"]]
+
 const models=[
  {kind:'Sedan',title:'Линия',sub:'Седан',color:0x238aab,price:0,cap:91,acc:4.7,turn:2.55,w:1.04,d:2.16,text:'Манёвренный городской автомобиль. Хорошо подходит для коротких поездок.'},
  {kind:'SUV',title:'Скала',sub:'Кроссовер',color:0xeb6f32,price:8500,cap:113,acc:6.25,turn:2.73,w:1.12,d:2.42,text:'Быстрый разгон и устойчивость. За экскурсии платят на 30% больше.'},
@@ -3629,6 +3631,10 @@ function mountReflection(car){
     })
     showStage.add(ghost)
 }
+function modelCredit(i){
+    const [name,title,artist,uid]=vehicleSources[i]
+    return '<details class="vehicleCredit"><summary>'+name+' · 3D</summary><p><a href="https://sketchfab.com/models/'+uid+'" target="_blank" rel="noopener noreferrer">'+title+'</a> — '+artist+' · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><br>Через Objaverse. Для игры изменены сетка, материалы, масштаб и колёса.</p></details>'
+}
 function dealer(i=account.motor>=6?account.motor:6,ask=false){
     preload();mountShowcase()
     if(item!==i||overlay!=='dealer')Object.assign(exhibit,{angle:.81,hold:elapsed+1.23,id:null,lift:0,zoom:1})
@@ -3646,14 +3652,14 @@ function dealer(i=account.motor>=6?account.motor:6,ask=false){
         '<button class="paintChip" data-cmd="respray'+n+'" aria-label="'+label+'" title="'+label+'" aria-pressed="'+(selected===n)+'" style="--swatch:#'+color.toString(16).padStart(6,'0')+'"></button>').join('')
     openMenu('dealer','<small>Автосалон　/　'+rub(account.cash)+'</small>'+
         (ask?'':tabs+'<div class="options">'+choices+'</div>')+
-        '<h1>'+m.title+'</h1><div class="tour">'+row(m.sub,price,'earned')+row('Макс. скорость',m.cap+' км/ч')+'</div>'+
+        '<h1>'+m.title+'</h1>'+modelCredit(i)+'<div class="tour">'+row(m.sub,price,'earned')+row('Макс. скорость',m.cap+' км/ч')+'</div>'+
         (ask?'':(first?'<div class="tuneNote">Тюнинг включён</div>':'')+'<p>'+m.text+'</p><div class="paints">'+palette+'</div>')+tail+
         (ask?btn('auto'+i,'Отмена'):'<div class="salonLinks">'+btn('ownDealer',deeds.motors?'Моя касса':'Бизнес автосалона','showTrade')+btn('leaveSalon','Назад')+'</div>'))
 }
 function realtor(i=account.residence,ask=false){
     preload();item=i;confirmed=ask
     const a=realty[i],owned=account.estate[i],active=account.residence===i
-    if(!guideNPC)guideNPC=extra('guide',3).o
+    if(!guideNPC)guideNPC=extra('guide',6).o
     if(guideNPC.parent)guideNPC.removeFromParent()
     const s=homeScene(i)
     if(s.userData.player)s.userData.player.visible=false
@@ -3682,7 +3688,7 @@ function present(){
         eye.updateProjectionMatrix()
     }else{
         const s=homeScene(item)
-        perform(extra('guide',3),t,'explain',true,.16,0,0,.4)
+        perform(extra('guide',6),t,'explain',true,.16,0,0,.4)
         eye.position.set(.03,1.625,item?3.73:3.18)
         eye.lookAt(-.2+sin(t*.315)*.77,1.35,-1.65)
         eye.rotateY(min(.37,eye.aspect*.174))
@@ -3747,7 +3753,7 @@ function markTask(){
         const lane=metro.project(q),edge=sign(lane.side)||1
         g.rotation.y=atan2(-lane.dz,lane.dx)
         if(!task.stage){
-            const rider=extra('ride',[1,4,0][task.skin%3]??2).o
+            const rider=extra('ride',[8,7,6,9,4,5,8,9,6,7,5,8][cabNames.indexOf(task.name)]??7).o
             rider.position.set(0,.086,edge*3.06);rider.rotation.y=edge>0?pi:0
             g.add(rider)
         }
@@ -3869,7 +3875,7 @@ function resetCar(){
         return !courier.driverNear(x,z)&&!blockedCity(x,z,motorSpec().w)
     }))
     if(at)Object.assign(walker,at)
-    walker.speed=auto.speed=auto.acc=auto.steer=orbit=0;auto.lock=0
+    walker.speed=auto.speed=auto.acc=auto.steer=orbit=0;auto.lock=0;auto.reversePause=0
     auto.bounce=auto.rise=auto.slide=auto.spin=0
     auto.pitch=auto.roll=auto.pitchRate=auto.rollRate=auto.lockAngle=0
     positionCar(0)
@@ -3911,10 +3917,17 @@ function autoStep(dt){
     const p=walker,m=motorSpec(),v=auto.speed,gas=pressed('up'),braking=pressed('down')
     const steer=Number(pressed('east')||pressed('right'))-Number(pressed('west')||pressed('left'))
     auto.steer=mix(auto.steer,steer,1-exp(-dt*(steer?5.8:9.55)))
-    const halt=pressed('emergency')||braking&&v>0||gas&&v<0
+    const passenger=auto.id>=0&&auto.id<BUS_ID
+    if(!braking||!passenger||gas)auto.reversePause=0
+    else auto.reversePause=max(0,(auto.reversePause||0)-dt)
+    const halt=pressed('emergency')||braking&&v>0||gas&&v<0||auto.reversePause>0
     let speed
     if(halt){
-        speed=sign(v)*max(0,abs(v)-dt*(pressed('emergency')?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)))
+        const hard=pressed('emergency')
+        const brakeForce=hard?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)
+        const deceleration=brakeForce*(passenger?(hard?1.26:1.4):1)
+        speed=sign(v)*max(0,abs(v)-dt*deceleration)
+        if(passenger&&v>0&&speed===0&&braking)auto.reversePause=.36
         auto.acc=0
     }else if(gas||braking){
         auto.acc=mix(auto.acc,gas?m.acc: -3.25,1-exp(-dt*5.2))
@@ -4526,8 +4539,7 @@ function installCommerce(s){
                 box(g,iron,.649,1.363,-.234,.593,.368,.094)
                 tube(g,iron,.649,1.195,-.237,.043,.199)
             }
-            const vendor=courier.agent(cab?1:food?2:0)
-            vendor.position.set(-.456,.171,-.467);g.add(vendor)
+
             face(g,warmGlass,w*.393,1.777,.204,w*.166,1.277)
         }else{
             for(let k of [-1,1]){
@@ -4549,11 +4561,30 @@ function installCommerce(s){
         shadow(g,0,-.344,w*1.83,6.23,.013)
         face(g,spill,0,.024,.715,w*1.49,6.721,0,-pi/2)
         bake(g)
+        const clerk=extra('counter'+i,cab?5:food?7:[6,9,8,4,5][i%5])
+        clerk.o.position.set(shop?.77:-.456,.13,shop?-.785:-.467)
+        g.add(clerk.o)
+        ;(s.userData.staff??=[]).push({g,clerk})
     }
 }
 
-// The three meshes per district are shared by all pedestrians. Arms and legs swing
-// about the shoulder, hip and knee with a stride phase measured in metres.
+// The far silhouettes use the same MakeHuman meshes, proportions and dyes as the close rigs.
+function crowdGeometry(id){
+    const donor=peoplePack.crowd[id],g=new T.BufferGeometry()
+    const pos=Float32Array.from(binary(donor.p,Int16Array),n=>n*.0001)
+    const rgba=binary(donor.c,Uint8Array),rgb=new Float32Array(pos.length),cloth=new Uint8Array(pos.length/3)
+    const colour=new T.Color()
+    for(let i=0;i<cloth.length;i++){
+        colour.setRGB(rgba[4*i]/255,rgba[4*i+1]/255,rgba[4*i+2]/255,T.SRGBColorSpace).toArray(rgb,3*i)
+        cloth[i]=rgba[4*i+3]
+    }
+    g.setAttribute('position',new T.BufferAttribute(pos,3))
+    g.setAttribute('color',new T.BufferAttribute(rgb,3))
+    g.setAttribute('cloth',new T.BufferAttribute(cloth,1))
+    g.setIndex(new T.BufferAttribute(binary(donor.i,Uint16Array),1))
+    g.computeVertexNormals()
+    return g
+}
 function cityWalkers(s){
     const walkers=[],matrix=new T.Matrix4(),local=v3(),rot=new T.Quaternion(),scale=v3(),up=v3(0,1,0)
     const groups=[],dyes=[0x287a87,0xeca633,0xb5352e,0x2d4566,0xe4a891,0x28534a,0x943751,0xa0b0c1]
@@ -4564,39 +4595,39 @@ function cityWalkers(s){
         if(street.length<6)continue
         for(let k=0;k<3;k++){
             const id=road.id*3+k
-            walkers.push({street,id,x:street[0].x,z:street[0].z,type:id%2,scale:.935+.017*(id%8),
-                tint:new T.Color(dyes[(id*3+floor(id/6))%8]),speed:1.17+.083*(id%6)})
+            walkers.push({street,id,x:street[0].x,z:street[0].z,type:(id*7+floor(id/6))%peoplePack.crowd.length,scale:.935+.017*(id%8),
+                tint:new T.Color(dyes[(id*3+floor(id/6))%8]).lerp(new T.Color(0xffffff),.43),speed:1.17+.083*(id%6)})
         }
     }
     const shadows=new T.InstancedMesh(panel,ao,72);shadows.frustumCulled=false
     s.add(shadows)
-    for(let j=0;j<2;j++){
-        const geo=propGeometry('walker'+j),material=new T.MeshLambertMaterial({vertexColors:true})
+    for(let j=0;j<peoplePack.crowd.length;j++){
+        const geo=crowdGeometry(j),material=new T.MeshLambertMaterial({vertexColors:true})
         const pace=new T.InstancedBufferAttribute(new Float32Array(144),4)
         geo.setAttribute('pace',pace)
         material.onBeforeCompile=shader=>{
-            shader.vertexShader='attribute vec4 pace;\n'+shader.vertexShader
-            .replace('#include <color_vertex>','#include <color_vertex>\nif(color.r>.82 && color.b>.62 && position.y<1.416 && position.y>.77) vColor.rgb*=pace.yzw;')
+            shader.vertexShader='attribute vec4 pace;attribute float cloth;\n'+shader.vertexShader
+            .replace('#include <color_vertex>','#include <color_vertex>\nif(cloth>.5) vColor.rgb*=pace.yzw;')
             .replace('#include <begin_vertex>',`
                 #include <begin_vertex>
                 float a=pace.x,side=sign(position.x),y=position.y;
                 float limb=abs(position.x);
-                if(y<.827 && limb<.236){
+                if(y<.91 && limb<.234){
                     float thigh=.37*sin(a)*side;
                     float knee=-.54*max(0.,-side*cos(a));
-                    vec2 foot=transformed.yz-vec2(.457,0.);
-                    if(y<.464)transformed.yz=vec2(.457,0.)+mat2(cos(knee),sin(knee),-sin(knee),cos(knee))*foot;
-                    vec2 joint=vec2(.835,0.);
+                    vec2 foot=transformed.yz-vec2(.50,0.);
+                    if(y<.50)transformed.yz=vec2(.50,0.)+mat2(cos(knee),sin(knee),-sin(knee),cos(knee))*foot;
+                    vec2 joint=vec2(.938,0.);
                     transformed.yz=joint+mat2(cos(thigh),sin(thigh),-sin(thigh),cos(thigh))*(transformed.yz-joint);
-                }else if(limb>.237 && y<1.302){
+                }else if(limb>.234 && y<1.385){
                     float arm=-.32*sin(a)*side;
-                    vec2 joint=vec2(1.283,0.);
+                    vec2 joint=vec2(1.398,0.);
                     transformed.yz=joint+mat2(cos(arm),sin(arm),-sin(arm),cos(arm))*(transformed.yz-joint);
                 }
                 transformed.y+=.016*cos(a*2.)+.006;
             `)
         }
-        material.customProgramCacheKey=()=>'walking-city-v5'
+        material.customProgramCacheKey=()=>'walking-city-v17'
         const mesh=new T.InstancedMesh(geo,material,36)
         mesh.frustumCulled=false;mesh.receiveShadow=true;s.add(mesh)
         groups.push({mesh,pace})
@@ -4607,15 +4638,25 @@ function cityWalkers(s){
     return (p,view)=>{
         for(let b of groups)b.mesh.count=0
         for(const [role,a] of townActors)if(role.startsWith('street:'))a.shown=a.o.visible=false
+        for(const {g,clerk} of s.userData.staff||[]){
+            const d=dist(g.position,p)
+            clerk.o.visible=d<43
+            if(d<43){
+                const t=performance.now()*.001+clerk.id
+                clerk.o.rotation.y=clip(atan2(p.x-g.position.x,p.z-g.position.z),-.73,.73)
+                perform(clerk,t,d<5?'explain':'idle',d<4,.06*cos(t),0,0,.24)
+                clerk.o.updateMatrixWorld(true)
+            }
+        }
         shadows.count=0
         for(const v of walkers){
             const x1=v.x,z1=v.z,travel=v.travel||0
-            if((x1-p.x)**2+(z1-p.z)**2>55*55||roadBarrier(x1,z1,.18))continue
+            if((x1-p.x)**2+(z1-p.z)**2>64*64||roadBarrier(x1,z1,.18))continue
             const yaw=v.yaw||0
             sphere.center.set(x1,(v.height||0)+1,z1)
             if(!view.intersectsSphere(sphere))continue
             if(!v.fall&&(driving||parkedCar)&&auto.body&&(auto.body.o.position.x-x1)**2+(auto.body.o.position.z-z1)**2<6.9)continue
-            if((x1-p.x)**2+(z1-p.z)**2<18**2&&nearbyWalker(s,v)){
+            if((x1-p.x)**2+(z1-p.z)**2<19**2&&nearbyWalker(s,v)){
                 matrix.makeRotationX(-pi/2).scale(scale.set(1.74,1.26,1)).setPosition(x1,.131,z1)
                 if(shadows.count<72)shadows.setMatrixAt(shadows.count++,matrix)
                 continue
@@ -6533,7 +6574,7 @@ function actor(id){return players[id]??=performer(id)}
 function perform(a,t,pose='idle',talk=false,gaze=0,stride=0,tilt=0,mood=0){
     const {b,faces,id,rest}=a,beat=t*2.7+id*1.1,w=sin(beat),s=sin(t*6.4),l=abs(s)*stride
     const blink=max(0,1-abs(((t+.85*id+1.6)%3.22)-1.5)*12),mouth=talk?.23+.49*abs(sin(t*13.4)*cos(beat))+.18*sin(t*24):0
-    const sit=pose==='sit'||pose==='radio',phone=pose==='phone',lean=pose==='read'||pose==='radio'
+    const scooter=pose==='scooter',sit=pose==='sit'||pose==='radio'||scooter,phone=pose==='phone',lean=pose==='read'||pose==='radio'
     for(const f of faces){f[0]=blink;f[1]=mouth*.51;f[2]=mood;f[3]=(talk?.18:.06)*(.5+.5*w)}
     b[0].position.y=a.j[0].y+.031*l-(sit?.465:0)
     b[0].rotation.set(.014+.055*stride,-.081*s*stride,.014*w)
@@ -6544,6 +6585,7 @@ function perform(a,t,pose='idle',talk=false,gaze=0,stride=0,tilt=0,mood=0){
         const side=i===4?1:-1,k=side*s*stride
         let up=[side*.19,-1,-.005-.28*k],low=[side*.017,-1,.21-.35*k]
         if(sit){up=[side*.29,-.89,.32];low=[-side*.37,-.24,.92]}
+        if(scooter){up=[side*.37,-.91,.56];low=[side*.06,-.31,.98]}
         if(side===-1){
             if(phone){up=[-.23,-.76,.49];low=[.34,.9,-.35]}
             if(pose==='wave'){up=[-.93,.22,.21];low=[.35*sin(t*6),.96,.14]}
@@ -6573,18 +6615,34 @@ function perform(a,t,pose='idle',talk=false,gaze=0,stride=0,tilt=0,mood=0){
             const grip=new T.Quaternion().setFromUnitVectors(v3(-.41,-.49,.77).normalize(),v3(.04,.98,-.1).normalize())
             b[i+2].quaternion.copy(forearm).invert().multiply(grip)
         }
-        const knee=sit?1.36:max(0,-side*cos(t*6.4))*.74*stride
-        b[i+3].rotation.set(sit?-1.42:-k*.46-knee*.45,0,side*.025)
+        const knee=scooter?1.86:sit?1.36:max(0,-side*cos(t*6.4))*.74*stride
+        b[i+3].rotation.set(scooter?-1.314:sit?-1.42:-k*.46-knee*.45,0,side*(scooter?.26:.025))
         b[i+4].rotation.x=knee
-        b[i+5].rotation.x=sit?.06:-knee*.32+.12*k
+        b[i+5].rotation.x=scooter?-.51:sit?.06:-knee*.32+.12*k
     }
 }
 let responderAvatar
-const patrolOfficer=()=>responderAvatar??=performer(3)
+const patrolOfficer=()=>responderAvatar??=uniformed('patrol')
+function uniformed(kind){
+    const fire=kind==='fire'
+    const a=performer(fire?0:5),shirt=a.o.children.filter(o=>o.isSkinnedMesh)[1]
+    shirt.material=shirt.material.clone()
+    shirt.material.color.set(fire?0xffbe64:0x7293ce)
+    const cap=group(a.b[3],0,.098,.002)
+    ball(cap,fire?0xd33724:0x152642,0,0,0,.131,.098,.133,2)
+    ball(cap,fire?0x9c3220:0x132339,0,-.018,.098,.124,.013,.105)
+    box(cap,0xecc765,0,.015,.133,.05,.04,.008)
+    const badge=group(a.b[1],.094,.235,.141)
+    box(badge,fire?0xffdd52:0xffe6aa,0,0,0,.065,.045,.009)
+    return a
+}
+let rescueAvatar
+const fireOfficer=()=>rescueAvatar??=uniformed('fire')
 const waitingVisitors=[]
 function queueMember(k){
     const i=k===1?1:0
-    const a=waitingVisitors[i]??=performer(i?3:0)
+    const role=(max(0,task.stage)*2+i)%7
+    const a=waitingVisitors[role]??=performer([6,7,9,8,5,4,0][role])
     perform(a,0)
     return a
 }
@@ -6621,8 +6679,8 @@ function streetCast(sceneRoot){
     perform(a,elapsed,dist(at,walker)>6?'wave':'idle',false,.02,0,0,.24)
 }
 function nearbyWalker(parent,v){
-    const slot=(v.id*7+floor(v.id/5))%5
-    const a=extra('street',slot)
+    let a=extra('street',v.type)
+    if(a.shown)a=extra('street:second',v.type)
     if(a.shown)return false
     a.shown=a.o.visible=true
     if(a.o.parent!==parent)parent.add(a.o)
@@ -6632,10 +6690,11 @@ function nearbyWalker(parent,v){
     if(a.dye!==v.id){
         const shirt=a.o.children.filter(o=>o.isSkinnedMesh)[1]
         if(a.dye==null)shirt.material=shirt.material.clone()
-        shirt.material.color.copy(v.tint).lerp(new T.Color(0xffffff),.43)
+        shirt.material.color.copy(v.tint)
         a.dye=v.id
     }
     perform(a,((v.travel||0)*4.67+v.id)/6.4,'idle',false,0,v.fall?.16:1)
+    a.o.updateMatrixWorld(true)
     return true
 }
 
@@ -7613,13 +7672,16 @@ function responderStep(dt){
     r.time+=dt;siren(r.car,r.time)
     if(!r.arrived&&(steerRide(r,dt*7)||r.time>9)){
         r.arrived=true;r.x=r.pt.x;r.z=r.pt.z;r.car.o.position.set(r.x,.023,r.z)
-        r.crew=r.kind==='fire'?courier.agent(0):patrolOfficer().o;boulevard.add(r.crew)
+        r.crew=(r.kind==='fire'?fireOfficer():patrolOfficer()).o;boulevard.add(r.crew)
         const angle=-r.car.o.rotation.y
         r.crew.position.set(r.x+cos(angle)*1.94,.09,r.z+sin(angle)*1.94)
         r.crew.rotation.y=atan2(walker.x-r.x,walker.z-r.z)
         notify(r.name+' на месте • подойди и нажми E')
     }
-    if(r.arrived&&r.kind!=='fire')perform(patrolOfficer(),r.time,'idle')
+    if(r.arrived&&r.crew){
+        r.crew.rotation.y=atan2(walker.x-r.crew.position.x,walker.z-r.crew.position.z)
+        perform(r.kind==='fire'?fireOfficer():patrolOfficer(),r.time,dist(r,walker)<7?'explain':'idle')
+    }
     if(r.time>120||dist(r,walker)>240)clearResponder()
 }
 function callIndicator(){
@@ -8150,7 +8212,7 @@ addEventListener('resize',()=>{if(onAir&&overlay==='live')renderMessages()})
 
 function courierModule(ui,bank,persist){
 ui.innerHTML="<style>:host{color-scheme:dark;--y:#ffcb30;--mint:#70e1c4;--red:#ff8c73;--nav:#121728;--line:#ffffff22;--glass:#10172bea;--pad:clamp(16px,3vw,52px);font:16px Arial,\"Liberation Sans\",sans-serif}\n*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:manipulation}\n:host{margin:0;overscroll-behavior:none;color:#fff;background:#10152b;overflow:hidden}\n[hidden]{display:none!important}\n#game,#hud,#menu,#load,#shade{position:fixed;inset:0;width:100%;height:100%}\n#game,#hud{touch-action:none}\nbutton{color:white;border:1px solid var(--line);font:inherit;font-weight:700;cursor:pointer;background:#192035df;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:12px 19px;border-radius:14px;transition:background .15s,transform .15s;white-space:nowrap;box-shadow:0 3px 4px #0709211f}\nbutton:active,.held{transform:translateY(2px);background:#414d6c}\nbutton:focus-visible{outline:3px solid white;outline-offset:3px}\nsvg{width:1.28em;height:1.28em;flex-shrink:0;display:block}\ni{font-style:normal;display:inline-flex}\n.square{font-size:18px;padding:0;width:46px;height:46px;background:#131a2bd9;border-radius:50%}\n.yellow{color:#141b2d;background:var(--y);border:0;box-shadow:0 4px 0 #de8416,0 6px 21px #100a2238;font-weight:900}\n@media (hover:hover){button:hover{background:#364061;transform:translateY(-2px)}button.yellow:hover,.floor:hover{background:#ffdf5d;color:#181d31}}\n#menu{background:url(data:,) 52% 50%/cover}\n#menu:before{content:\"\";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(6,11,30,.61),rgba(8,13,31,.32) 30%,transparent 62%),linear-gradient(0deg,#070e23a3,transparent 23%)}\n.brand,.welcome,#stats{position:absolute;left:6.8vw}\n.brand{top:6.5%;display:flex;align-items:center;gap:13px;font-weight:900;text-transform:uppercase;letter-spacing:.161em;font-size:clamp(13px,1.19vw,22px);text-shadow:0 2px 6px #0006}\n.brand i,#load i{background:var(--y);border-radius:11px;width:2.012em;height:2.012em;align-items:center;justify-content:center;transform:skewX(-9deg);color:#171a2f}\n.brand i svg{width:1.5em;height:1.5em}\n.welcome{top:50.8%;transform:translateY(-50%);width:min(42vw,85vh,810px)}\nh1{margin:0 0 min(4.5vh,47px) -1.7%;filter:drop-shadow(3px 6px 0 #10122677)}\nh1 svg{width:100%;height:auto}\n.menuButtons{display:flex;flex-direction:column;gap:clamp(10px,1.8vh,19px);width:min(67%,370px)}\n.menuButtons button{justify-content:flex-start;padding:0 11%;height:clamp(46px,7.03vh,74px);font-size:clamp(17px,1.53vw,26px);gap:.9em;background-color:#13192fd9;backdrop-filter:blur(8px);border:1px solid #ffffff45;border-radius:16px;box-shadow:0 5px 18px #0910282a}\n.menuButtons .yellow{height:clamp(52px,8.52vh,88px);font-size:clamp(18px,1.91vw,31px);border:none;background:var(--y);box-shadow:0 5px #d9831f,0 11px 22px #0f122652;margin-bottom:.6vh}\n.menuButtons button:hover{background-color:#303954}\n.menuButtons .yellow:hover{background:#ffdc60}\n.menuButtons i{color:#ffcf41}\n.menuButtons .yellow i{color:inherit}\n#stats{bottom:4.7%;background:none;border:none;padding:0;box-shadow:none;color:#eff0fa;font-size:1rem}\n#stats i{color:var(--y)}\n#tools,#corner{position:fixed;right:4.2vw;top:5.1%;display:flex;gap:10px;align-items:center}\n#cash{background:#12192bdf;min-height:46px;font-size:18px;padding:10px 19px;border-radius:30px}\n#cash i{color:var(--y)}\n#corner{right:var(--pad);top:var(--pad)}\n#load{z-index:7;display:flex;align-items:center;justify-content:center;background:#11182cf5;font-size:22px;font-weight:800;gap:15px}\n#load i{animation:pulse 1s infinite alternate}\n@keyframes pulse{to{transform:translateX(-10px) skewX(-15deg)}}\n#shade{z-index:6;background:linear-gradient(60deg,#0b0e22c2,#15193375);display:flex;justify-content:center;align-items:center;padding:clamp(10px,4vh,48px) 16px;backdrop-filter:blur(8px)}\n#panel{width:min(100%,505px);max-height:100%;overflow:auto;overscroll-behavior:contain;border-radius:26px;padding:clamp(19px,2.4vw,36px);background:#131a2d;border:1px solid #ffffff30;box-shadow:0 15px 80px #03061c66;scrollbar-color:#58627e transparent}\nheader{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}\nh2{font-size:clamp(26px,2.39vw,40px);margin:0;letter-spacing:-.043em;font-weight:900;line-height:1.05}\n#dismiss{width:39px;height:39px;min-height:39px;background:#ffffff0b}\n#content>button{width:100%;margin-top:11px;font-size:17px;white-space:normal;min-height:51px}\n#content>button:not(.yellow){background:#28334a}\n#content>button:not(.yellow):hover{background:#374360}\np{line-height:1.46;margin:10px 0}\n.muted,.tiny,small{color:#c1cada}\n.tiny,small{font-size:14px}\n.lost,.bad,.red{color:var(--red)}\n#shade.orders #panel{width:min(1055px,97vw)}\n.options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0 7px}\n.order{border:1px solid #ffffff26;display:flex;flex-direction:column;background:#202a40;border-radius:18px;overflow:hidden;min-width:0}\n.order .thumb{width:100%;aspect-ratio:2.22;object-fit:cover;display:block}\n.details{padding:18px;display:flex;flex-direction:column;flex:1}\nh3{font-size:22px;letter-spacing:-.026em;margin:0 0 6px}\n.details>button{margin-top:auto;font-size:17px}\n.details p{color:#ced6e7;font-size:15px;flex:1}\n.details aside{border-top:1px solid #ffffff29;padding-top:12px;margin:5px 0 19px;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}\n.details aside b{color:var(--mint);font-size:14px}\n.tag{color:var(--y);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:800;margin-bottom:10px}\n.tag svg{width:16px;height:16px}\n.floors{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:22px 0}\n.floor{font-size:24px;min-height:60px;background:#2c3954}\n.here{box-shadow:inset 0 0 0 2px var(--y);color:var(--y)}\n.quote{font-size:18px;line-height:1.46}\n#shade.client{justify-content:flex-end;backdrop-filter:none;padding-right:4vw;background:linear-gradient(90deg,transparent 27%,#08152f91)}\n#shade.client #panel{width:min(46%,486px);background:#121a2cf5}\n.mood{font-weight:700;color:var(--mint)}.mood.red{color:var(--red)}\n.bill{margin:15px 0}\n.line{display:flex;gap:16px;padding:10px 0;justify-content:space-between;border-top:1px solid var(--line);align-items:center}\n.line b{white-space:nowrap}\n.total{font-size:22px;color:var(--y);font-weight:800}\n.entry{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line);padding:16px 0}\n.entry>i{color:var(--y);font-size:19px}\n.entry div{flex:1}.entry small{display:block;line-height:1.39;margin-top:3px}\n.entry button{padding:10px;font-size:15px}\n.ok{font-weight:800;color:var(--mint)}\n#hud{pointer-events:none}\n#hud button{pointer-events:auto}\n.glass,#toast,#guide{background:var(--glass);border-radius:18px;border:1px solid #ffffff29;box-shadow:0 4px 14px #1319382b}\n#mission{position:absolute;left:var(--pad);top:var(--pad);padding:15px 19px;font-size:16px}\n.row{display:flex;align-items:center;gap:8px;font-size:19px}\n.row i,#numbers i{color:var(--y)}\n#goal{margin:6px 0 12px;color:#d7e2eb}\n#numbers{display:flex;align-items:center;gap:6px;font-size:15px;font-variant-numeric:tabular-nums}\n#numbers svg{width:17px;height:17px}\n#numbers b{margin-right:8px}\n#numbers b:last-child{margin:0}\n#bonus{color:var(--mint)}\n#bonus.bad{color:var(--red)}\n#mapBox{width:clamp(135px,min(16vw,24vh),203px);position:absolute;bottom:var(--pad);right:var(--pad);padding:6px}\n#map{display:block;width:100%;border-radius:13px}\n#speed{font-size:16px;text-align:center;padding:5px 0;font-weight:800}\n#marker,#act,#guide,#toast{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}\n#marker{transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 3px #16213981);font-size:15px;gap:3px}\n#marker i{color:var(--y);font-size:31px}\n#marker svg{fill:#151932}\n#marker b{background:var(--y);color:#121933;padding:6px 10px;border-radius:10px}\n#toast{top:24%;background:#151c32f5;padding:11px 19px;max-width:90%;text-align:center;white-space:normal;font-weight:700}\n#toast:empty{display:none}\n#act{bottom:15%;font-size:18px;min-height:53px;z-index:4}\n#act:hover{transform:translate(-50%,-2px)}\n#act:disabled{background:#282f44;color:white;box-shadow:none}\n#guide{bottom:var(--pad);padding:12px 19px;font-size:14px;word-spacing:3px}\n#touch{display:none}#touch div{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:10px}\n.steer{left:4%}.gas{right:4%}\n#touch button{width:clamp(62px,9vw,100px);height:clamp(62px,12vh,96px);border:2px solid #ffffff6b;background:#141d36d9;padding:5px;border-radius:22px;touch-action:none;font-size:15px}\n#touch .steer button{font-size:46px;line-height:.51;padding-bottom:11px}\n#touch #forward{background:#ffcc2bf5;color:#11152b}\n#touch button.held{background:#527490}\n#touch #forward.held{background:#ffec96}\n@media(pointer:coarse),(max-width:860px){\n #guide{display:none}#touch{display:block}\n #mapBox{bottom:auto;top:calc(var(--pad) + 56px);width:clamp(115px,20vh,170px)}\n #speed{font-size:14px;padding:2px}\n #touch button{border-radius:17px}\n #mission{padding:12px 13px;font-size:14px}\n .row{font-size:16px}#numbers{font-size:14px}\n #goal{margin:5px 0 8px}\n #act{bottom:calc(18px + clamp(62px,12vh,96px) + 12px);max-width:94%;font-size:16px}\n #toast{top:auto;bottom:41%;max-width:76%;font-size:14px}\n .square{height:41px;width:41px;min-height:41px}\n}\n@media(max-width:980px){\n .details{padding:14px}.details h3{font-size:19px}\n .options{gap:9px}\n .menuButtons{width:82%}\n #panel{padding:18px}\n}\n@media(max-width:730px),(max-aspect-ratio:4/5){\n #menu{background-position:76% 50%}\n #menu:before{background-image:linear-gradient(0deg,#0b1027 0%,#0b1027df 24%,#0c142957 49%,transparent 68%),linear-gradient(180deg,#07112d99,transparent 30%)}\n .brand{top:3.1%;left:5vw;gap:6px;max-width:41%;font-size:11px;letter-spacing:.093em}\n .brand i{flex-shrink:0;width:27px;height:29px;font-size:15px}\n #tools{top:2.6%;gap:6px;right:4%}\n #cash{font-size:14px;min-height:39px;padding:8px 12px;gap:6px}\n .welcome{top:auto;bottom:10.1%;width:min(86vw,440px);left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center}\n h1{width:min(93%,48vh);margin-left:0;margin-bottom:2vh;filter:drop-shadow(3px 4px 0 #111b33) drop-shadow(0 0 16px #11204b85)}\n .menuButtons{width:100%;display:grid;grid-template-columns:1.15fr 1fr;gap:14px 10px}\n .menuButtons button{justify-content:center;gap:6px;font-size:15px;height:48px;padding:0 6px}\n .menuButtons .yellow{grid-column:span 2;font-size:20px;height:56px}\n #stats{bottom:2.2%;font-size:15px;width:100%;left:0}\n .options{display:flex;flex-direction:column}\n .order{position:relative}\n .order .thumb{width:28%;aspect-ratio:1.41;position:absolute;right:12px;top:12px;border-radius:12px;max-width:86px}\n .details{padding:13px 15px}\n .details p{margin:8px 0 8px;max-width:100%}\n .details h3{font-size:19px}\n .details aside{margin:3px 0 12px;padding-top:8px}\n .details button{min-height:40px;padding:8px}\n .tag{font-size:13px;margin:0 0 5px}\n .order small{max-width:68%;min-height:21px;margin-bottom:5px}\n #shade.client{align-items:flex-end;justify-content:center;background:linear-gradient(0deg,#091024bd,transparent 85%);padding:10px}\n #shade.client #panel{max-height:58%;width:min(460px,100%);border-radius:19px;padding:16px}\n #shade.client h2{font-size:22px}\n #shade.client header{margin-bottom:7px}\n #content>.answer{margin-top:7px;padding:10px;min-height:42px;font-size:15px}\n .quote{font-size:16px}\n #mission{max-width:calc(100% - 134px)}\n #numbers{font-size:13px;gap:4px}#numbers b{margin-right:2px}\n #mission .row{font-size:15px}\n #goal{font-size:14px}\n #touch button{width:clamp(57px,16vw,86px);height:74px;font-size:14px}\n #touch div{gap:6px}\n #toast{bottom:29%;font-size:14px}\n #mapBox{width:min(32vw,145px);top:132px}\n}\n@media(max-height:540px) and (orientation:landscape){\n .brand{top:4%;font-size:11px}\n #tools{top:4%}\n .welcome{width:43vw;bottom:auto;top:51%;transform:translateY(-50%);left:6.8vw;align-items:flex-start}\n .menuButtons{display:flex;gap:7px;width:min(36vw,258px)}\n .menuButtons button{height:clamp(33px,10.8vh,48px);min-height:0;font-size:15px;border-radius:11px;justify-content:flex-start;padding:0 9%}\n .menuButtons .yellow{height:clamp(40px,12.7vh,54px);font-size:17px}\n h1{width:min(96%,69vh);margin:0 0 2.4vh}\n #stats{font-size:13px;left:6.8%;bottom:1.3%;width:auto;min-height:31px}\n #menu{background-position:50% 50%}\n #mapBox{top:58px;width:111px}\n #mission{padding:9px 13px}#goal{margin:3px 0 5px}\n :host{--pad:12px}\n #touch button{width:73px;height:61px}\n #act{bottom:29px;min-height:45px;padding:9px 12px;font-size:15px}\n #toast{bottom:26%;max-width:56%}\n #shade.client{justify-content:flex-end;align-items:center}\n #shade.client #panel{width:46%;max-height:100%}\n #content>.answer{font-size:15px;padding:9px;margin-top:6px;min-height:38px}\n #shade.client header{margin-bottom:6px}\n .quote{font-size:16px}\n #panel{border-radius:18px;padding:15px}\n}\n@media(min-width:861px) and (hover:hover){\n #guide{left:var(--pad);transform:none;font-size:14px;background:#11182ece;font-weight:600;max-width:38vw;white-space:normal;line-height:1.55;word-spacing:1px}\n}\n@media(max-width:355px){\n #mission{max-width:calc(100% - 113px);padding:10px 8px}\n #numbers,.row{flex-wrap:wrap}\n #mapBox{width:102px;top:102px}\n .order .thumb{width:23%}\n .details h3{font-size:17px}\n}\n:host{position:fixed;inset:0;z-index:7;background:transparent;display:block}:host([hidden]){display:none!important}.orderLinks{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.orderLinks button{flex:auto;margin:0;padding:7px;min-height:36px;font-size:14px}#game{background:transparent}</style>\n<div id=\"game\"></div>\n<main id=\"menu\">\n <div class=\"brand\"><i data-i=\"bolt\"></i> Городской курьер</div>\n <div class=\"welcome\">\n  <h1></h1>\n  <div class=\"menuButtons\">\n   <button id=\"begin\" class=\"yellow\"><i data-i=\"start\"></i>Начать смену</button>\n   <button id=\"shop\"><i data-i=\"bag\"></i>Снаряжение</button>\n   <button id=\"help\"><i data-i=\"help\"></i>Как играть</button>\n  </div>\n </div>\n <button id=\"stats\"><i data-i=\"list\"></i><span id=\"record\">История доставок</span></button>\n</main>\n<div id=\"tools\"><button id=\"cash\" aria-label=\"Баланс и покупки\"><i data-i=\"wallet\"></i><span id=\"money\"></span></button><button id=\"sound\" class=\"square\" title=\"Звук (M)\"></button><button id=\"full\" class=\"square\" title=\"Полный экран (F)\" aria-label=\"Полный экран\" data-i=\"fs\"></button></div>\n<div id=\"hud\" hidden>\n <div id=\"mission\" class=\"glass\">\n  <div class=\"row\"><i data-i=\"pin\"></i><strong id=\"address\"></strong></div>\n  <div id=\"goal\"></div>\n  <div id=\"numbers\"><i data-i=\"clock\"></i><b id=\"time\"></b><i data-i=\"box\"></i><b id=\"health\"></b><b id=\"bonus\"></b></div>\n </div>\n <div id=\"corner\"><button id=\"cam\" class=\"square\" title=\"Камера (C)\" aria-label=\"Сменить камеру\" data-i=\"camera\"></button><button id=\"pause\" class=\"square\" title=\"Пауза (P)\" aria-label=\"Пауза\" data-i=\"pause\"></button></div>\n <div id=\"mapBox\" class=\"glass\"><canvas id=\"map\" width=\"344\" height=\"344\"></canvas><div id=\"speed\"></div></div>\n <div id=\"marker\"><i data-i=\"pin\"></i><b id=\"meter\"></b></div>\n <div id=\"toast\"></div>\n <button class=\"yellow\" id=\"act\" hidden></button>\n <div id=\"guide\"></div>\n <div id=\"touch\">\n  <div class=\"steer\"><button data-move=\"left\" aria-label=\"Налево\">‹</button><button data-move=\"right\" aria-label=\"Направо\">›</button></div>\n  <div class=\"gas\"><button data-move=\"down\" id=\"reverse\">Тормоз</button><button data-move=\"up\" id=\"forward\">Газ</button></div>\n </div>\n</div>\n<div id=\"shade\" hidden><section id=\"panel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"heading\"><header><h2 id=\"heading\"></h2><button id=\"dismiss\" class=\"square\" data-i=\"close\" aria-label=\"Закрыть\"></button></header><div id=\"content\"></div></section></div>\n<div id=\"load\" hidden><i data-i=\"bolt\"></i>Собираем заказ…</div>\n";
-const coachwork=cityAssets.cars;
+const coachwork=cityAssets.cars
 ;
 const views=cityAssets.interiors;
 'use strict'
@@ -9156,102 +9218,26 @@ function gardenHall(g,w,landing){
     }
 }
 
+// Every customer is a dressed character with an individual pose, including at the doorway.
 function person(root,index,angry=false){
-    const skin=[0xffbd88,0xe29c76,0xd99068][index],hair=[0xaaa19c,0x362333,0x7d3726][index],cloth=[0xa74533,0x205684,0x2d8363][index]
-    let base=group(root),body=group(base),head=group(base,0,1.569,0)
-    shadow(base,0,0,1.49,.927)
-    for(let k of [-1,1]){
-        rod(body,0x2a3851,[k*.137,.113,0],[k*.114,.85,0],.082,.113)
-        ball(body,ink,k*.152,.082,.046,.112,.083,.176)
-        box(body,ceramic,k*.152,.027,.048,.193,.041,.294)
-        box(body,0x8292a2,k*.152,.141,.129,.125,.02,.031)
-    }
-    ball(body,0x29354f,0,.788,0,.232,.145,.16)
-    tube(body,cloth,0,1.043,0,.254,.556,index===0?.296:.232,10).scale.z*=.758
-    ball(body,cloth,0,1.263,0,.308,.112,.185)
-    tube(body,skin,0,1.361,0,.097,.192)
-    tube(body,cloth,0,1.347,0,.124,.053)
-    if(index===1){
-        tube(body,0x26415d,0,1.325,-.052,.193,.101,.21)
-        for(let k of [-1,1]){
-            rod(body,0x91cfda,[k*.045,1.304,.159],[k*.078,1.105,.196],.01)
-            box(body,0x1e4a77,k*.078,.908,.184,.174,.121,.026,0,0,-k*.246)
-        }
-    }
-    if(index===0){
-        for(let i=0;i<5;i++)ball(body,brass,0,.865+i*.094,.213-i*.006,.019)
-        for(let k of [-1,1])box(body,0xf5bd87,k*.108,1.281,.154,.147,.106,.039,0,0,k*.46)
-    }
-    if(index===2){
-        box(body,linen,0,1.011,.185,.338,.484,.038)
-        for(let k of [-1,1])rod(body,linen,[k*.13,1.242,.171],[k*.144,1.338,-.036],.024)
-        box(body,oak,0,.934,.214,.215,.144,.012)
-    }
-    const arms=[]
-    for(let k of [-1,1]){
-        const a=group(base,k*.255,1.268,.012),x=k*.079
-        rod(a,cloth,[0,0,0],[x,-.266,.034],.091,.074)
-        ball(a,cloth,x,-.266,.034,.079)
-        let end=angry?(k<0?[k*.178,-.084,.291]:[-.028,-.37,.114]):[k*.04,-.472,.173]
-        rod(a,cloth,[x,-.266,.034],end,.074,.061)
-        ball(a,skin,...end,.068,.084,.071)
-        if(angry&&k<0){
-            for(let j=0;j<4;j++)rod(a,skin,[end[0]+(j-1.5)*.032,end[1]+.024,end[2]],[end[0]+(j-1.5)*.039,end[1]+.125+.024*sin(j),end[2]+.026],.017)
-            rod(a,skin,[end[0]+.046,end[1],end[2]],[end[0]+.096,end[1]+.067,end[2]],.022)
-        }
-        arms.push(bake(a))
-    }
-    ball(head,skin,0,.028,0,.194,.236,.191,2)
-    ball(head,skin,0,-.041,.051,.172,.158,.147,2)
-    ball(head,skin,0,-.025,.207,.04,.031,.034)
-    for(let k of [-1,1]){
-        ball(head,skin,k*.188,-.018,.001,.039,.061,.041)
-        ball(head,ceramic,k*.071,.015,.176,.041,.051,.023)
-        ball(head,ink,k*.069,.013,.193,.021,.033,.016)
-        ball(head,bulb,k*.07+.006,.021,.207,.006)
-        box(head,index?hair:0x5c4d48,k*.081,.081,.178,.109,.024,.026,0,0,k*(angry?.345:-.079))
-        if(index===0){
-            let t=new T.TorusGeometry(.065,.007,6,18)
-            shape(head,t,iron,k*.076,.018,.213,1,.893,1)
-            rod(head,iron,[k*.133,.021,.195],[k*.184,.024,0],.007)
-            ball(head,hair,k*.046,-.075,.199,.063,.029,.026).rotation.z=-k*.236
-        }
-        rod(head,0x7a3d3a,[0,-.116,.188],[k*.046,angry?-.132:-.101,.179],.008)
-    }
-    if(!index)rod(head,iron,[-.021,.02,.217],[.021,.02,.217],.007)
-    ball(head,hair,0,.164,-.019,.215,.128,.213)
-    for(let i=0;i<10;i++){
-        const a=i/10*tau
-        ball(head,hair,.155*sin(a),.143+.056*cos(a),.138*cos(a),.07,.073+.022*sin(a*7),.067)
-    }
-    if(index===1){
-        let ring=new T.TorusGeometry(.227,.026,7,24,pi)
-        shape(head,ring,ink,0,.025,0,1,1.316,1)
-        for(let k of [-1,1]){
-            tube(head,ink,k*.213,.018,0,.107,.079,.107,16,0,pi/2)
-            tube(head,0x56b5bc,k*.257,.018,0,.081,.032,.081,16,0,pi/2)
-            tube(head,iron,k*.276,.018,0,.061,.017,.061,16,0,pi/2)
-        }
-        for(let i=-3;i<=3;i++)ball(head,hair,i*.028,-.149+.004*i*i,.126,.041,.041,.032)
-    }
-    if(index===2){
-        ball(head,hair,0,.266,-.097,.126,.126,.126)
-        for(let k of [-1,1]){
-            ball(head,hair,k*.159,.041,-.078,.068,.211,.119)
-            ball(head,brass,k*.196,-.093,.027,.022,.041,.021)
-        }
-    }
-    bake(body);bake(head)
-    base.userData.pose={head,arms,angry}
+    const outdoor=root===world,id=[9,7,8][index]
+    const a=extra(outdoor?'broker':'client',outdoor?6:id)
+    const base=group(root)
+    base.add(a.o)
+    shadow(base,0,0,1.3,.81)
+    base.userData.pose={a,angry,outdoor}
+    animatePerson(base,0,player)
     return base
 }
 function animatePerson(o,t,p){
-    const {head,arms,angry}=o.userData.pose
+    const {a,angry,outdoor}=o.userData.pose
+    const d=dist(p,o.position)
+    o.visible=!outdoor||d<62
+    if(!o.visible)return
     o.rotation.y=Math.atan2(p.x-o.position.x,p.z-o.position.z)
-    head.rotation.z=sin(t*1.6)*.036+(angry?.096:0)
-    head.rotation.x=(angry?.09:0)+sin(t*(angry?5:2.28))*.03
-    head.position.y=1.569+.004*cos(t*3)
-    for(let i=0;i<2;i++)arms[i].rotation.x=angry?(i?.023:.268)*sin(6*t+i):.08*sin(t*2+i)
+    const talking=!outdoor&&(screen==='client'||d<2.6)
+    const pose=angry?(sin(2*t)>-.42?'explain':'point'):talking?'explain':outdoor&&d<7?'wave':'idle'
+    perform(a,t,pose,talking,.067*sin(t),0,angry?.104:.02,angry?0:talking?.66:.18)
 }
 
 const drivers=[]
@@ -9566,11 +9552,6 @@ function sedan(kind,tint,studio=false){
     shadow(o,0,0,2.64,kind==='Van'?6.89:5.7,.022)
     return {o,shell,wheels}
 }
-function displayPerson(i){
-    const g=new T.Group()
-    person(g,i,false)
-    return g
-}
 function extensions(){
     const templates=new Map(),field=group(world)
     box(field,0x829662,0,-.52,0,2000,.55,2000)
@@ -9672,13 +9653,13 @@ const metallicLookup=[
  [.55,.265,.88,0],[.51,.241,.88,0],[.51,.241,.88,0],[.56,.33,.32,0],
  [.03,.56,.05,0],[.43,.37,.11,0],[0,.69,0,0],[.79,.325,.23,0],
  [.93,.163,.41,0],[.36,.108,1,0],[.14,.322,.52,0],[.26,.27,.54,.24],
- [.06,.21,.6,2.4],[.16,.19,.61,.8],[.31,.18,.51,.71],[.38,.26,.38,0]]
+ [.06,.21,.6,2.4],[.16,.19,.61,.8],[.31,.18,.51,.71],[.38,.26,.38,0],[.045,.44,.085,0],[.14,.12,.43,0],[.59,.25,.27,0]]
 const currentMaterials=new Map()
 const finishes8={}
 function paintMetal(studio=false,glazed=false){
     const key='car14-'+studio+'-'+glazed
     if(finishes8[key])return finishes8[key]
-    const material=new T.MeshPhongMaterial({vertexColors:true,shininess:98,specular:0x393e42,transparent:glazed,depthWrite:!glazed})
+    const material=new T.MeshPhongMaterial({vertexColors:true,shininess:98,specular:0x393e42,transparent:glazed,depthWrite:!glazed,side:T.DoubleSide,forceSinglePass:true})
     material.customProgramCacheKey=()=>key
     material.onBeforeCompile=shader=>{
         surfaceMaps(shader)
@@ -9815,7 +9796,7 @@ function paintMetal(studio=false,glazed=false){
             lit=vec3(.006,.018,.028)+env*film*vec3(.74,.906,1.032)+outgoingLight*.035;
             lit*=1.-.22*band;
             lit+=vec3(.042,.055,.061)*horizon;
-            diffuseColor.a*=clamp(.711+.241*edge+dot(env,vec3(.024)),.43,.957);
+            diffuseColor.a*=clamp(.821+.178*edge+dot(env,vec3(.024)),.43,.957);
             `:''}
             outgoingLight=lit/(1.+max(vec3(0.),lit-.68)*.83);
             #include <opaque_fragment>
@@ -9881,10 +9862,10 @@ function detailedCart(id,c){
     stockGeometry[id+c]=g;return g
 }
 function registration(kind,parent){
-    const [y,z,name,rearZ=z]=({Sedan:[2.394,.452,'М 204 ТР'],SUV:[2.504,.526,'Е 318 НА'],Van:[3.119,.565,'С 716 ОК'],GT:[2.604,.384,'А 530 НК'],Vega:[2.502,.273,'Р 720 МТ'],Rally:[2.34,.295,'В 480 ТХ'],
-    AE86:[2.232,.419,'А 086 ЕК',.461],R34:[2.413,.458,'Р 034 НС',.478],
-    R32:[2.386,.403,'Р 032 НС',.468],R35:[2.467,.395,'Р 035 НС',.482],
-    MarkII:[2.492,.421,'М 100 КТ',.455],Zonda:[2.356,.245,'С 012 РА',.379]})[kind]
+    const [y,z,name,rearZ=z]=({Sedan:[2.381,.447,'М 204 ТР'],SUV:[2.49,.619,'Е 318 НА'],Van:[2.812,.535,'С 716 ОК'],GT:[2.514,.527,'А 530 НК'],Vega:[2.378,.354,'Р 720 МТ'],Rally:[2.231,.305,'В 480 ТХ'],
+    AE86:[2.121,.417,'А 086 ЕК',.604],R34:[2.321,.41,'Р 034 НС',.478],
+    R32:[2.278,.413,'Р 032 НС',.468],R35:[2.366,.41,'Р 035 НС',.482],
+    MarkII:[2.37,.439,'М 100 КТ',.455],Zonda:[2.292,.36,'С 012 РА',.379]})[kind]
     const m=currentMaterials.get(kind)||canvasMat(384,88,(c,w,h)=>{
         c.fillStyle='#f6faf1';c.fillRect(0,0,w,h)
         c.fillStyle='#142332';c.font='bold 61px Arial';c.fillText(name,8,66,273)
@@ -9893,7 +9874,12 @@ function registration(kind,parent){
         c.fillStyle='#124f9e';c.fillRect(342,61,31,6);c.fillStyle='#cc372a';c.fillRect(342,67,31,6)
     },false)
     currentMaterials.set(kind,m)
-    for(const k of kind==='Zonda'?[1]:[-1,1])face(parent,m,0,k>0?rearZ:z,k*y,.469,.107,k>0?0:pi)
+    for(const k of kind==='Zonda'?[1]:[-1,1]){
+        const h=k>0?rearZ:z
+        const reach=y+(k===1&&kind==='Vega'?-.13:0)
+        box(parent,0x1b2531,0,h,k*(reach-.067),.486,.126,.159)
+        face(parent,m,0,h,k*(reach+.016),.465,.104,k>0?0:pi)
+    }
 }
 
 const yellow=0xffb20a,teal=0x106267,chrome=0x98b5bd,tire=0x18202d
@@ -9954,19 +9940,16 @@ function scooter(){
     tube(a,bulb,0,1.124,-.621,.101,.031,.101,24,pi/2)
     for(let k of [-1,1]){
         ball(a,shine(0xff9928),k*.215,.54,.865,.047,.049,.043)
-        rod(a,iron,[k*.154,.896,.066],[k*.229,.688,-.221],.108,.099)
-        rod(a,0x293853,[k*.229,.688,-.221],[k*.24,.403,-.003],.09,.063)
-        ball(a,ceramic,k*.245,.396,-.112,.088,.074,.164)
-        box(a,ink,k*.238,.353,-.122,.158,.049,.251)
-        rod(a,yellow,[k*.18,1.282,.041],[k*.294,1.121,-.139],.082,.071)
-        rod(a,yellow,[k*.294,1.121,-.139],[k*.308,1.135,-.307],.07,.049)
     }
-    ball(a,yellow,0,1.122,.058,.24,.317,.204,2)
-    ball(a,0x43252a,0,1.473,-.031,.197,.193,.189,2)
-    ball(a,yellow,0,1.594,-.053,.213,.217,.229,2)
-    tube(a,tire,0,1.497,-.044,.212,.031,.201,24)
-    ball(a,ink,0,1.605,-.224,.226,.036,.132)
-    for(let k of [-1,1])box(a,iron,k*.093,1.679,.12,.026,.148,.029,0,-.498)
+    const courierAvatar=extra('scooter',1)
+    perform(courierAvatar,0,'scooter')
+    courierAvatar.o.rotation.y=pi
+    courierAvatar.o.position.set(0,.363,.04)
+    frame.add(courierAvatar.o)
+    const helmet=group(courierAvatar.b[3],0,.079,0)
+    ball(helmet,yellow,0,0,0,.138,.119,.149,2)
+    ball(helmet,ink,0,-.062,.084,.144,.069,.101,2)
+    tube(helmet,iron,0,-.027,0,.145,.018,.144,20)
     const bag=group(a,0,1.181,.402)
     box(bag,tire,0,0,0,.602,.601,.445)
     box(bag,yellow,0,0,.012,.571,.559,.437)
@@ -10256,7 +10239,7 @@ function walk(dt){
     if(!blocked(x,p.z,walls,.193)){moved+=abs(p.x-x);p.x=x}
     if(!blocked(p.x,z,walls,.193)){moved+=abs(p.z-z);p.z=z}
     p.step+=moved*3.23
-    if(resident)animatePerson(resident,gameTime,p)
+
 }
 const hands=new T.Scene(),handsEye=new T.PerspectiveCamera(61,1,.012,4)
 hands.add(new T.HemisphereLight(0xfff0d7,0xacc6df,2.24))
@@ -10398,7 +10381,10 @@ function placeScooter(){
 function drawScene(){
     const street=stage==='outside'
     if(street)placeScooter()
-    else firstPerson()
+    else {
+        if(resident)animatePerson(resident,performance.now()*.001,player)
+        firstPerson()
+    }
     renderer.render(street?world:room,eye)
     overlay3D()
 }
@@ -10705,7 +10691,6 @@ return {
   marketView(v){for(const a of drivers)if(Math.abs(a.o.position.x-v.x)<9&&Math.abs(a.o.position.z-v.z)<11)a.o.visible=false},
   collide(p,x,z,yaw,w,d,speed,dt,mass){return trafficContact(drivers,p,x,z,yaw,w,d,speed,dt,mass)},
   driverNear(x,z){return unsafeCar(x,z)},
-  agent(i=2){return displayPerson(i)},
   flat(id){
     const s=scene(true),{g,walls:w}=roomBase(s,id%3,true)
     if(id>=3)detachedInterior(g,w,id-3)
