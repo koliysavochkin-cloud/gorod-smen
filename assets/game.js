@@ -3085,7 +3085,7 @@ function acoustics(){
     const time=audioBus.currentTime
     volume.gain.setTargetAtTime(account.mute||overlay==='pause'?0:.39,time,.048)
     if(film){
-        const wet=[0,2,5].includes(film.id),moving=film.id===0&&film.clock<5||film.id===6&&film.clock>12
+        const wet=film.id===0,moving=film.id===3&&film.clock>12
         wind.gain.setTargetAtTime(wet?.081:.012,time,.31)
         rumbleTone.frequency.setTargetAtTime(wet?2400:550,time,.18)
         engine1.frequency.setTargetAtTime(moving?63:36,time,.34)
@@ -3155,7 +3155,7 @@ function uiMode(){
     $('cityMap').classList.toggle('indoors',mode==='home')
     $('radar').hidden=mode==='home'
     document.querySelector('.brand').innerHTML=icon(mode==='mart'?'trade':mode==='home'?'home':mode==='street'?'town':'train')
-    show('toolbar',!jobMode&&!['checkout','pack','cinema','talk','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
+    show('toolbar',!jobMode&&!['checkout','pack','cinema','talk','field','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
     show('shade',open)
     show('wallet',!open)
     show('inventoryBtn',!open&&['street','home','mart'].includes(mode));packHud()
@@ -3266,8 +3266,7 @@ function pause(){
         if(overlay)return closeMenu()
         return openMenu('pause','<small>'+insideMart.s.name+'</small><h2>Пауза</h2><p>Дойди до кассы, чтобы купить ремкомплект. Выйти можно у двери.</p>'+btn('resume','Продолжить','yellow')+btn('outMart','Выйти из магазина'))
     }
-    if(overlay==='talk'){film.next=()=>notify('Разговор отложен · J');return finishFilm()}
-    if(overlay==='clue')return clueAction('rest68')
+    if(conversation||field||deskGame)return leaveStory()
     if(overlay==='cinema')return advanceFilm(true)
     if(overlay==='arcade')return endRaid(false,true)
     if(overlay==='passenger')return requestCar.onboard?finishRide():phoneCommand('cancelCall')
@@ -3902,16 +3901,18 @@ function markTask(){
     if(!task)auto.detour=null
     if(taskMarker){
         taskMarker.removeFromParent()
-        taskMarker.children[0].geometry.dispose();taskMarker.children[0].material.dispose()
+        if(!taskMarker.userData.green){taskMarker.children[0].geometry.dispose();taskMarker.children[0].material.dispose()}
         taskMarker.traverse(o=>{if(o.userData.baked)o.geometry.dispose()})
         taskMarker=null
     }
     if(!task)return
     const q=driveTarget()
     const g=taskMarker=group(boulevard,q.x,.055,q.z)
+    if(task.plot==='gates'){g.userData.green=true;addGreenGate(g,q);return}
     const m=new T.MeshBasicMaterial({color:0xffcf48,transparent:true,opacity:.85,side:T.DoubleSide})
     const ring=new T.Mesh(new T.RingGeometry(3.92,4.21,44),m)
     ring.rotation.x=-pi/2;g.add(ring)
+    if(task.plot==='tail')return
     for(let j of [-1,1]){
         const b=group(g,j*3.1,0,0)
         tube(b,0x273c48,0,.67,0,.046,1.36)
@@ -4240,6 +4241,7 @@ function carInfo(){
         $('pin').style.left=(off?(sin(angle)<0?66:innerWidth-66):clip(innerWidth*(1+target.x)/2,66,innerWidth-66))+'px'
         $('pin').style.top=clip(innerHeight*(off?.56:(1-target.y)/2),innerHeight*.38,innerHeight*.63)+'px'
     }
+    if(task?.plot)streetStoryHUD()
     if(elapsed>mapDue){radar($('radar'));mapDue=elapsed+.058}
 }
 
@@ -4262,7 +4264,7 @@ function category(a){
 }
 function radar(c,big=false,cab=false){
     const ctx=c.getContext('2d'),w=c.width,h=c.height
-    const p=mode==='home'?spot('home'):walker,goal=cab?null:big&&!task?spot(mapPick):auto.detour||driveTarget()
+    const p=mode==='home'?spot('home'):walker,goal=cab||task?.plot==='escape'?null:big&&!task?spot(mapPick):auto.detour||driveTarget()
     const size=big?1240:driving?242:195,scale=w/size
     const x=big?-174:clip(p.x,-633+size*.37,284-size*.37),z=big?-71:clip(p.z,-668+size*.37,527-size*.37)
     ctx.setTransform(scale,0,0,scale,w/2-x*scale,h/2-z*scale)
@@ -4517,9 +4519,9 @@ for(const m of models){
 }
 const kitCost=750,kitLimit=3
 account.repairKits=clip(Number.isInteger(account.repairKits)?account.repairKits:0,0,kitLimit)
-function carHP(i=auto.id){return models[i]?account.condition[models[i].kind]:100}
+function carHP(i=auto.id){return task?.loan&&i===auto.id?100:models[i]?account.condition[models[i].kind]:100}
 function wearCar(impact,factor){
-    if(!models[auto.id]||impact<2.35||!Number.isFinite(impact))return
+    if(task?.loan||!models[auto.id]||impact<2.35||!Number.isFinite(impact))return
     const before=carHP(),loss=max(1,round((impact*.49+impact*impact*.012)*factor))
     // Multiple props or consecutive contact substeps can be the same blow. Charge only its strongest part.
     const extra=max(0,loss-(auto.contactWindow>0?auto.contactLoss:0))
@@ -4549,12 +4551,12 @@ function nearestMart(where=walker){
     return shops247.reduce((v,s)=>dist(v,where)<dist(s,where)?v:s)
 }
 function activeMart(){
-    if(!models[auto.id]||!driving||chase||task?.waiting)return null
+    if(!models[auto.id]||!driving||task?.plot||task?.waiting)return null
     const shop=nearestMart()
     return dist(shop,walker)<11.5&&(!task||auto.detour===shop)?shop:null
 }
 function serviceRoute(){
-    if(!driving||!models[auto.id]||mode!=='street'||chase)return
+    if(!driving||!models[auto.id]||mode!=='street'||task?.plot)return
     if(overlay==='phone')closeMenu()
     if(overlay)return
     if(task&&auto.detour){
@@ -4575,6 +4577,7 @@ function installKit(id){
     return true
 }
 function repairShortcut(){
+    if(task?.plot&&(task.loan||carHP()===100||!account.repairKits)){notify(task.loan?'Глеб дал подменную машину':'Заехать в магазин можно после задания');return}
     if(!driving||!models[auto.id]||mode!=='street')return
     if(overlay==='phone')closeMenu()
     if(overlay)return
@@ -4586,14 +4589,14 @@ function carMeter(){
     const m=$('condition'),hp=carHP()
     m.hidden=!models[auto.id]
     if(m.hidden)return
-    const key=[hp,account.repairKits,!!auto.detour].join('/')
+    const key=[hp,account.repairKits,!!auto.detour,!!task?.plot,!!task?.loan].join('/')
     if(m.dataset.state===key)return
     m.dataset.state=key
     m.style.setProperty('--health',hp+'%')
     m.style.setProperty('--health-ink',hp<40?'#ff8b67':hp<70?'#ffcf68':'#80e2ba')
     text('hpAmount',hp+'%')
     text('hpNote',hp<40?'Нужен ремонт':'Прочность')
-    text('kitKey',account.repairKits&&hp<100?'Ремонт × '+account.repairKits:auto.detour?'К заданию':'Магазин 24/7')
+    text('kitKey',account.repairKits&&hp<100?'Ремонт × '+account.repairKits:task?.loan?'Подменная машина':task?.plot?'После задания':auto.detour?'К заданию':'Магазин 24/7')
 }
 let insideMart=null
 function enterMart(s){
@@ -4680,7 +4683,7 @@ function itemCard(aid,atStore){
 }
 function packScreen(atStore,note=''){
     if(atStore&&(!insideMart||mode!=='mart'))return
-    const id=supplyCar(),hp=carHP(id),m=models[id],drive=driving&&m&&!chase
+    const id=supplyCar(),hp=carHP(id),m=models[id],drive=driving&&m&&!task?.plot
     const label=atStore?insideMart.s.name:'Мои вещи',heading=atStore?'Касса':'Инвентарь'
     const caption=note||(atStore?'Покупки сразу попадают в инвентарь.':'Пополнить запасы можно в любом магазине 24/7.')
     const footer=atStore?btn('resume','В зал')+btn('outMart','На выход'):btn('resume','Закрыть')+(drive?btn('route247',auto.detour?'К заданию':'Маршрут в 24/7','fitKit'):'')
@@ -7200,6 +7203,11 @@ function walkCycle(a,t,amount,look,tilt){
     }
 }
 function perform(a,t,pose='idle',talk=false,gaze=0,stride=0,tilt=0,mood=0){
+    if(!a.dressed){
+        // A shared character can have several asynchronously decoded textures.
+        a.dressed=dress(a.id).every(([,m])=>!!m.map.image)
+        for(const mesh of a.o.children)if(mesh.isSkinnedMesh)mesh.visible=a.dressed
+    }
     const {b,faces,id,rest}=a,beat=t*2.7+id*1.1,w=sin(beat),s=sin(t*6.4),l=abs(s)*stride
     const blink=max(0,1-abs(((t+.85*id+1.6)%3.22)-1.5)*12),mouth=talk?.23+.49*abs(sin(t*13.4)*cos(beat))+.18*sin(t*24):0
     const scooter=pose==='scooter',sit=pose==='sit'||pose==='radio'||scooter,phone=pose==='phone',lean=pose==='read'||pose==='radio'
@@ -7251,6 +7259,48 @@ function perform(a,t,pose='idle',talk=false,gaze=0,stride=0,tilt=0,mood=0){
     }
     if(stride>0&&!sit&&pose==='idle')walkCycle(a,t,clip(stride,0,1),gaze,tilt)
 }
+// Conversational acting layered after the base pose. Each track starts from the fresh skeleton.
+function handTalk(a,t,speaking){
+    const {b,id}=a
+    const slow=t*1.41+id*.91,breath=sin(t*2.15+id),syllable=sin(t*6.4+id)*.5+.5
+    const weight=.52+.48*cos(slow),emphasis=speaking?weight*syllable:0
+    b[0].position.x+=.021*cos(slow)
+    b[0].position.y+=.004*breath
+    b[1].rotation.z-=.022*cos(slow)
+    b[1].rotation.x+=.018*breath+.041*emphasis
+    b[1].rotation.y+=.076*sin(slow)
+    b[2].rotation.y-=.04*sin(slow)
+    b[3].rotation.x+=.082*emphasis+.043*sin(slow+.9)
+    b[3].rotation.y+=.088*sin(slow*.68)+.047*Math.tanh(5*sin(slow*1.82))
+    for(const n of [4,10]){
+        const side=n===4?1:-1,life=sin(slow+side*1.65)
+        b[n].rotation.x+=.052*life-.127*emphasis
+        b[n].rotation.z+=side*(.04*breath+.073*emphasis)
+        b[n+1].rotation.x+=.109*life-.21*emphasis
+        b[n+2].rotation.y+=side*(.22*life+.15*emphasis)
+        b[n+2].rotation.x+=.089*breath+.154*emphasis
+    }
+}
+// Ease abrupt changes of hand pose without accumulating joint offsets or delaying the feet.
+const gestures=new WeakMap()
+function softenGesture(actor,t){
+    let m=gestures.get(actor)
+    const chain=actor.b
+    if(!m){
+        m={prev:chain.map(b=>b.quaternion.clone()),t}
+        gestures.set(actor,m)
+    }
+    const dt=t-m.t
+    for(const i of [1,2,3,4,5,6,10,11,12]){
+        const bone=chain[i]
+        if(dt>0&&dt<.32){
+            const rate=i===3?19:i===4||i===10?13:10
+            bone.quaternion.slerp(m.prev[i],exp(-rate*dt))
+        }
+        m.prev[i].copy(bone.quaternion)
+    }
+    m.t=t
+}
 let responderAvatar
 const patrolOfficer=()=>responderAvatar??=uniformed('patrol')
 function uniformed(kind){
@@ -7284,8 +7334,8 @@ function extra(role,id){
     return townActors.get(key)
 }
 function streetCast(sceneRoot){
-    const hints={1:4,4:0,10:4,15:0},at=footMission(),id=hints[novel.phase]
-    const s=sceneRoot.userData,night=storyActive&&novel.phase>0&&novel.phase<23
+    const at=footMission(),id=guestFor(novel.phase)
+    const s=sceneRoot.userData,night=storyActive&&novel.phase<=25
     if(s.night68!==night){
         s.night68=night
         const hemi=sceneRoot.children.find(o=>o.isHemisphereLight)
@@ -7337,7 +7387,7 @@ function nearbyWalker(parent,v){
     return true
 }
 
-// Последний 68-й • reusable sound stage. A shot is timed independently of the animation tracks.
+// Пятый оттиск • reusable sound stage. A shot is timed independently of the animation tracks.
 let film=null,backlot=null
 function makeStage(){
     const s=new T.Scene(),city=group(s),radio=group(s),shed=group(s),stop=group(s),bridge=group(s)
@@ -7378,7 +7428,7 @@ function makeStage(){
     for(let i=0;i<5;i++)box(stop,0xa5683f,1.62,.416,-.55+i*.104,2.27,.063,.099)
     box(stop,dark,1.6,2.82,-.18,4.6,.24,1.2)
     box(stop,ice,1.6,2.687,.23,3.97,.033,.08)
-    label(stop,'68    •    РЕЧНАЯ',1.6,2.83,.43,3.72,.24,'#17324b','#eefaff')
+    label(stop,'Р Е Ч Н А Я',1.6,2.83,.43,3.72,.24,'#17324b','#eefaff')
     label(stop,'А',-.39,2.18,-.59,.48,.52,'#296bab')
     for(let i=0;i<3;i++){
         const x=-1.85+i*1.77
@@ -7431,7 +7481,11 @@ function makeStage(){
     for(let side of [-1,1])pin(bus.o,side*.88,.732,-4.72,0xacebff,1.35)
     const slip=group(s,-.11,.042,.42,.31)
     box(slip,0xffefb7,0,0,0,.283,.006,.138)
-    const ticket=label(slip,'68   /   00:17',0,.004,0,.258,.084,'#fff0c4','#711b14');ticket.rotation.x=-pi/2
+    const ticket=label(slip,'С М Е Н А',0,.004,0,.258,.084,'#fff0c4','#711b14');ticket.rotation.x=-pi/2
+    const paper=group(actor(1).b[6],.038,-.089,.1,.31)
+    box(paper,0xfff0cb,0,0,0,.243,.168,.005)
+    for(let i=0;i<5;i++)box(paper,0x354352,.012,.05-i*.022,.003,.164-.017*(i%3),.005,.002)
+    box(paper,0x952f24,-.093,0,.003,.012,.141,.003)
     const drops=[]
     for(let i=0;i<1800;i++){
         const x=sin(i*39.13)*11,y=abs(sin(i*53.86))*15,z=cos(i*13.47)*7-3
@@ -7451,14 +7505,14 @@ function makeStage(){
         ball(tel,0x2d3e4c,.024,.062,-.01,.009)
         shadows.push(face(s,shade,0,.03,0,1.03,.633,0,-pi/2));props.push(tel)
     }
-    return {s,key,fill,rim,lamp,radio,shed,stop,bridge,bus,rain,slip,shadows,props}
+    return {s,key,fill,rim,lamp,radio,shed,stop,bridge,bus,rain,slip,shadows,props,paper}
 }
 // Stage directions use metres. Each cut can track a performer or a moving object.
 function direct(set,cast,camera,busX=null,doors=0){
     const f=film,r=backlot,{s}=r,t=f.clock,dawn=set==='dawn',inside=set==='studio',garage=set==='depot'
     r.shed.visible=garage;r.radio.visible=inside;r.stop.visible=set==='road'||dawn;r.bridge.visible=set==='pier'
     r.rain.visible=!inside&&!garage&&!dawn;r.rain.position.y=-3-(t*5.2)%7
-    r.slip.visible=garage&&f.id===1
+    r.slip.visible=garage&&f.id===1;r.paper.visible=f.id===2
     r.fill.intensity=inside?1.32:dawn?2.16:1.04
     r.key.color.set(dawn?0xffbe83:inside?0xffd49f:0xc2dcff)
     r.key.intensity=inside?1.68:dawn?2.57:1.39;r.rim.color.set(dawn?0xffde9f:0x7adfff)
@@ -7480,6 +7534,8 @@ function direct(set,cast,camera,busX=null,doors=0){
         r.shadows[id].position.set(x,.035,z)
         r.props[id].visible=pose==='phone'
         perform(a,t,pose,speaks,look,walk,tilt,mood)
+        if((pose==='idle'&&!walk)||pose==='explain')handTalk(a,t,speaks)
+        softenGesture(a,t)
     }
     const [x,y,z,tx,ty,tz,lens=34,roll=0]=camera
     eye.position.set(x,y+.005*sin(t*1.35),z)
@@ -7495,27 +7551,11 @@ function portrait(id,angle=.32,d=1.39,pan=0){
     }
 }
 const drift=(a,b)=>u=>a.map((v,i)=>mix(v,b[i]??v,u))
-const radioSeat=(id,t)=>[id,0,0,-.08,'radio',.17,0,-.14]
-const prologue=(t,u,cam)=>{
-    const x=-2.82+3.45*min(1,t/3.5),turn=blendCut((t-2.85)/.96)
-    const cast=[[2,x,.076,1.47-turn*1.76,t<3.8?'idle':t<16.6?'phone':'wave',-.23,min(1,max(0,3.54-t)*3),.084]]
-    direct('road',cast,cam(u,t,cast),-3.8-12*blendCut(1-t/5),blendCut((t-5)/1.5))
-}
-const broadcast=(t,u,cam)=>{
-    const cast=[radioSeat(4,t),[1,-1.7,-1.36+1.52*min(1,t/3),.42+.86*blendCut((t-2)/2),t>10.8?'explain':'idle',.29,clip(3-t,0,1),.18]]
-    direct('studio',cast,cam(u,t,cast))
-}
 function garageWalk(t,u,cam){
     const m=min(1,t/4.2),n=blendCut((t-3.8)/1.23)
     const cast=[[0,-2.9+3.65*m,-.48,.93-n*1.57,t>6?'explain':'idle',-.31,clip(4.25-t,0,1),t<8?.5:.045],
                 [1,-.93,2.4-1.81*m,pi-1.32*n,t>7?'read':'idle',.28,clip(4.25-t,0,1),t<11?.41:.1]]
     direct('depot',cast,cam(u,t,cast),-4.9)
-}
-function platform(t,u,cam){
-    const m=clip((t-7)/3.3,0,1)
-    const cast=[[2,.38+1.9*m,-.88+1.2*m,1.13-.41*m,t<3.5?'wave':t<7?'point':'idle',.19,m>0&&m<1?1:0],
-                [4,2.16,-.32,-1.15,'sit',-.28,0,-.25]]
-    direct('road',cast,cam(u,t,cast),-3.82,1-blendCut((t-10)/2))
 }
 function dispatchScene(t,u,cam){
     const k=min(1,t/4),r=blendCut((t-8)/2)
@@ -7537,53 +7577,36 @@ function sunrise(t,u,cam){
     direct('dawn',cast,cam(u,t,cast),-4.35+15*blendCut((t-12)/6))
 }
 const reels=[
- ['Три пропущенных','00:17   •   Речная',prologue,[
-    [3.8,-1,'',drift([5,.42,5,0,1,-1,36],[2.5,1.52,5,.3,1.31,-.6])],
-    [4.1,2,'Лёш, возьми трубку. Ладно. Запишу, пока есть связь.',portrait(2,.47,1.61,-.39)],
-    [4.7,2,'Помнишь, как мы ждали папу с ночной смены?',portrait(2,-.62,1.1,.37)],
-    [4.6,2,'Если меня не будет на конечной, считай окна. Как тогда.',drift([-3.5,1.62,1.4,.74,1.6,.02,23],[-2.2,1.64,.78,.74,1.52,.04])],
-    [3.7,-1,'[ Связь прервалась ]',drift([4,3.2,5,-.4,1.41,-1,34],[6.8,5.3,4,-.78,1.31,-1])]]],
- ['Билет в один конец','00:46   •   Бокс 04',garageWalk,[
-    [4.2,0,'Четыре года в мой бокс не заходил. И вдруг среди ночи.',drift([-3.1,2.58,4.7,-1.69,1.1,0,42],[2.74,2.3,4.6,0,1,0])],
-    [3.6,1,'Я за Никой. В парке сказали, она уже сдала ключи.',portrait(1,-.52,1.54,.21)],
-    [3.9,0,'Ключи? А это тогда откуда под моей дверью?',portrait(0,.35,1.24,-.29)],
-    [3.7,1,'Ноль семнадцать. Она звонила мне в эту минуту.',drift([-.35,.55,.72,-.11,.04,.42,28],[-.018,.42,.67,-.11,.04,.42])],
-    [4.6,0,'Диспетчерская стёрла рейс. А билетная машинка-то про это не знает.',portrait(0,-.55,1.52,.41)]]],
- ['Запись с остановки','00:21   •   Четыре минуты спустя',platform,[
-    [3.5,2,'Эй! В красной футболке! Вы с радио?',drift([5.7,1.14,3,1.18,1.36,-.59,39],[3.77,1.56,2,1.22,1.31,-.44])],
-    [3.4,4,'Вообще-то я жду автобус. По расписанию уже два прошло.',portrait(4,.54,1.33,.24)],
-    [4.6,2,'Расписание сняли вчера. А вы всё ещё здесь. Видите у реки три огня?',portrait(2,-.56,1.74,.22)],
-    [4.3,4,'Три окна. Только что зажглось четвёртое.',portrait(4,-.58,1.2,.51)],
-    [4.9,2,'Вот и я об этом. Скажите в эфире, я доеду до каждого.',drift([.28,.84,3.4,2.38,1.44,.38,23],[.88,1.69,2.95,2.25,1.55,.18])]]],
- ['Тишина в эфире','01:37   •   Студия над типографией',broadcast,[
-    [3.5,4,'А теперь прогноз погоды. У нас…',drift([2.62,1.56,3.82,-.7,1.17,.23,31],[1.84,1.3,3.14,-.38,1.14,0])],
-    [3.2,-1,'[ Соня выключает микрофон ]',drift([.013,1.53,1.33,.39,1.18,.5,34],[.24,1.19,1.2,.41,1.194,.47])],
-    [4.1,4,'Я не передала её слова. Мне позвонили из парка.',portrait(4,.44,1.42,.23)],
-    [4.5,1,'Соня, там ночная смена с верфи. Они пешком не выберутся.',portrait(1,-.47,1.79,-.28)],
-    [4.2,4,'Знаю. Там моя мама. Это она зажгла четвёртое окно.',portrait(4,.53,1.047,-.23)]]],
- ['Запасной ключ','02:16   •   Северный парк',dispatchScene,[
-    [4.4,3,'Глеб, я просила закрыть бокс. А ты опять собрал всю семью.',drift([-2.63,1.53,2.8,1.5,1.31,.27,44],[.36,2.02,3.4,-.45,1.41,.2])],
-    [3.6,0,'Скажите ему, кто подписал отмену шестьдесят восьмого.',portrait(0,-.77,1.34,.27)],
-    [4.4,3,'Я. По вашим отчётам автобус полгода возил воздух.',portrait(3,-.24,1.32,.19)],
-    [3.8,0,'Значит, я и поеду за этими людьми. Дайте ключ.',portrait(0,.24,1.39,.32)],
-    [4.7,3,'Руки покажи, Глеб. Дрожат. Лёша поведёт. А ты сядь рядом.',drift([3.56,1.12,2.9,-.04,1.27,0,39],[1.83,1.62,3.38,-.3,1.4,0])]]],
- ['На краю причала','03:40   •   Старая пристань',pierScene,[
-    [3.25,2,'Пап, я встретила всех. Осталось только…',drift([-2.6,.83,2,.75,1.48,0,26],[-1.28,1.5,1.37,.7,1.47,0])],
-    [3.8,1,'Ника!',drift([3.52,1.79,.15,-1.8,1.37,.45,36],[2.28,1.6,1.9,-.26,1.47,.19])],
-    [4.4,2,'Я иногда звоню на его старый номер. Там до сих пор его голос.',portrait(2,.61,1.28,-.26)],
-    [3.8,1,'Я знаю. Я оплачиваю этот номер.',portrait(1,-.55,1.19,.28)],
-    [5.1,2,'А я думала, ты даже не помнишь. Знаешь, почему он считал окна?',portrait(2,.38,1.06,.22)],
-    [4.7,1,'Пока горит хоть одно, кому-то ещё нужен автобус.',drift([.19,2.15,3.65,0,1.47,.23,26],[-.46,1.55,3.13,0,1.48,.23])]]],
- ['Первый утренний','06:08   •   Речная',sunrise,[
-    [4.3,2,'Парк вернул ночной рейс. С испытательным сроком на месяц.',portrait(2,-.56,1.37,.22)],
-    [4,1,'И кто же этот счастливчик, который завтра встаёт в четыре?',portrait(1,.51,1.4,-.26)],
-    [4.6,0,'Оба! Я на вас смены по очереди расписал.',portrait(0,-.31,1.73,.54)],
-    [5.9,-1,'На следующее утро в автобусе не осталось свободных мест.',drift([-3.64,1.29,4.6,.73,1.17,-.36,43],[-4.8,3.86,7,1.37,1.32,-1])]]],
- ['Частота 96,8','06:08   •   Прямой эфир',broadcast,[
-    [4.9,4,'У нас тридцать один звонок. Тридцать первый от директора верфи.',portrait(4,-.42,1.53,.29)],
-    [4.2,1,'Попросил поставить песню? У него сегодня день рождения.',portrait(1,-.42,1.38,.22)],
-    [4.4,4,'Оплатил ночной автобус на год. Просит, чтобы вы с Никой остались.',portrait(4,.49,1.28,-.24)],
-    [5.4,4,'Кто ещё ждёт транспорт? Зажгите свет. Мы вас видим.',drift([.63,1.29,1.84,0,1.17,0,27],[2.2,1.53,3.06,-.46,1.31,0,34])]]]
+ ['Дом без номера','Ночь 01　/　Речная',pierScene,[
+    [3.3,2,'Алло, Лёш? У нашего дома сняли номер.',drift([5.6,2.1,4.4,0,1.34,.08,34],[3.3,1.8,3.8,.34,1.39,0,32])],
+    [3.5,1,'Я уже здесь. Ник, что случилось?',drift([-2.8,1.49,3.8,-1.7,1.31,0,35],[-1.95,1.58,3.35,-.18,1.39,.18,35])],
+    [4.1,2,'У всех сняли. Посмотри на тот берег. Ни одного окна.',portrait(2,.52,1.7,-.31)],
+    [3.6,1,'А вчера там ещё горел свет в папиной мастерской.',portrait(1,-.82,1.56,.26)],
+    [4.8,2,'Мне принесли договор. Я не могу его читать. Там моя подпись.',drift([-.35,1.69,2.5,.04,1.32,.22,31],[.67,1.56,2.72,.05,1.22,.19,32])],
+    [3.5,1,'Пойдём в типографию. Посмотрим лист на просвет.',portrait(1,-.63,1.74,-.23)]
+ ]],
+ ['Через двадцать лет','Ночь 03　/　Депо',dispatchScene,[
+    [4.2,3,'Глеб, мы нашли фотографию. Куда ты дел станок?',drift([3.62,1.76,5.75,1,1.2,.1,33],[2.25,1.56,4.8,-.4,1.29,.5,34])],
+    [3.6,0,'Я думал, на нём осталась только краска.',portrait(0,-.55,1.73,.28)],
+    [4.2,1,'На фото мой отец. Почему на его рукаве тот же знак, что на договоре?',portrait(1,-.62,1.84,.32)],
+    [3.8,3,'Это метка мастера. И станок до сих пор печатает.',portrait(3,.82,1.6,-.27)],
+    [3.7,0,'Мне сказали, его разобрали на металл…',portrait(0,-.69,1.58,-.16)],
+    [3.8,3,'Лёша, подойди к перрону. Я покажу тебе кое-что.',drift([1.98,2.25,3.9,-.76,1.31,.45,35],[3.7,2.46,4.34,-.6,1.32,.26,35])]
+ ]],
+ ['Подлинник','Рассвет　/　Городской архив',garageWalk,[
+    [4.3,0,'Воронова уже в суде. С собой взяла все пять пластин.',drift([-3.5,2.54,5.4,-1.7,1.2,.4,35],[1.2,1.73,3.96,-.38,1.1,.3,34])],
+    [3.3,1,'Ты не обязан был приходить, Глеб.',portrait(1,-.64,1.69,.2)],
+    [4.3,0,'Ещё как обязан. Я двадцать лет не мог посмотреть тебе в глаза.',portrait(0,.35,1.74,-.22)],
+    [4.6,1,'Ника пишет. «Снос отменили. На наш дом вернули номер».',drift([2.67,1.75,2.98,.12,1.34,0,33],[2.32,1.63,2.48,-.2,1.28,.15,33])],
+    [3.7,0,'Тогда пошли. Прибьём его как следует.',portrait(0,.61,1.61,-.27)]
+ ]],
+ ['Оттиск для каждого','Рассвет　/　Речная',sunrise,[
+    [4.1,2,'Первый лист забрала соседка. На нём её мама ещё совсем девчонка.',drift([3.81,1.6,5.28,1,1.14,0,34],[2.48,1.79,4.46,.17,1.3,0,33])],
+    [3.4,1,'Смотри, вот мы с тобой. Под этим клёном.',portrait(1,.51,1.62,-.3)],
+    [3.3,0,'Теперь во всём городе знают, под чем мы подписались.',portrait(0,.39,1.65,.21)],
+    [3.1,2,'Лёша, подожди! А наша копия?',drift([2.21,1.27,5.34,1.63,1.24,0,31],[5.3,1.65,4.7,4.01,1.45,.31,31])],
+    [4.7,1,'Уже дома. Там, где мы отмечали рост на косяке.',drift([6.7,1.53,3.25,4.29,1.32,.48,34],[8.95,2.7,6.8,4,1.17,0,35])]
+ ]]
 ]
 function rollFilm(opts){
     clearResponder();clearControls()
@@ -7613,75 +7636,92 @@ function finishFilm(arg){
 function advanceFilm(skip=false){
     const f=film
     if(!f)return
-    if(f.talk){if(f.reply!=null)finishFilm(f.reply);return}
     if(!skip&&++f.index<f.lines.length){filmLine();return}
     finishFilm()
-}
-function converse(id,set,line,answers,next){
-    rollFilm({id:-1,talk:true,speaker:id,duration:max(3,line.length*.052),set,next,answers})
-    openMenu('talk','<section class="talkCard"><small>'+peoplePack.actors[id].name+'　 /　 '+titles[chapterNo()]+'</small><p id="quote">'+line+'</p><div id="options">'+answers.map(([txt],i)=>btn('say'+i,'<i>'+(i+1)+'</i>'+txt)).join('')+'</div></section>')
-    movieFrame(0);prev=performance.now()
-}
-function answer(i){
-    const f=film
-    if(!f?.talk||f.reply!=null||!f.answers[i])return
-    f.reply=i;f.time=0
-    const reply=f.answers[i][1]
-    f.duration=max(3,reply.length*.052)
-    text('quote',reply);$('options').innerHTML=btn('cinNext','Дальше　›','yellow')
 }
 function movieFrame(dt){
     const f=film
     if(!f||document.hidden)return
-    if(f.clock===0&&[...wardrobe.values()].some(m=>!m.map.image)&&performance.now()-f.loaded<1200)dt=0
-    f.time+=dt;f.clock+=dt
-    if(f.talk){
-        const id=f.speaker,reply=f.reply!=null,indoor=f.set==='studio',yaw=reply?-.51:.49
-        const a=[id,0,0,yaw*.72,indoor?'radio':reply?'explain':'idle',yaw*.63,0,indoor?-.18:.018,reply?.4:.06]
-        const y=actor(id).h-(indoor?.67:.23),d=reply?1.31:1.75
-        direct(f.set,[a],[sin(yaw)*d,y+.11,cos(yaw)*d,-.32,y-.08,.035,31],f.set==='depot'?-4.5:null)
-        return
+    if(f.clock===0&&[...wardrobe.values()].some(m=>!m.map.image)&&performance.now()-f.loaded<5000){
+        $('shade').classList.add('developing');return
     }
+    $('shade').classList.remove('developing')
+    f.time+=dt;f.clock+=dt
     if(f.time>=f.duration){advanceFilm();return}
     const u=f.time/f.duration
     f.bar.style.width=(100*(f.index+u)/f.lines.length)+'%'
     f.director(f.clock,u,f.cam)
 }
 
-// Последний 68-й. A fresh campaign in the existing save. Preserve any previous press dividends.
-const novel=account.lastBus??={phase:0,leg:0,since:account.edition?.since||0,received:account.edition?.received||0,flags:{},paid:0,seen:[]}
-const titles=['Три пропущенных','Считай окна','Пока горит свет']
+// Пятый оттиск • an independent campaign ledger. Keep the previous save and its dividends.
+const oldPrint=account.lastBus||account.edition||{}
+const novel=account.fifthPrint??={phase:0,flags:[],seen:[],paid:0,since:oldPrint.since||0,received:oldPrint.received||0,tracking:false}
+const titles=['Ночной тираж','Высокая вода','Чужая подпись','Прямой эфир','Последний оригинал']
+const chapterPay=[6800,10900,16800,22500,86000]
 const lessons=[
- ['Пропавший рейс','Прослушай ночное сообщение Ники.'],
- ['Найти Соню','Радиоведущая ждёт у курьерской службы. Подойди и нажми E.','courier'],
- ['Короткая волна','Настрой приёмник и поймай голос диспетчера.'],
- ['Потерянный звук','Проверь остановки по дороге к Северному парку.'],
- ['Открыть бокс 04','Подойди к воротам автобусного парка и нажми E.','bus'],
- ['Встретить Глеба','Узнай, почему рейса нет в ведомости.'],
- ['Билетная лента','Восстанови путь Ники по обрывкам билетов.'],
- ['Ночная запись','Посмотри, что сняла Соня на Речной.'],
- ['Нелёгкий выбор','Реши, чьи показания проверить в первую очередь.'],
- ['Два свидетеля','Объедь точки и привези доказательства в типографию.'],
- ['Войти в студию','Найди вход в типографию «Смена».','press'],
- ['Пауза в эфире','Загляни в студию над типографией.'],
- ['Первый тираж','Договорись с Соней о печати листовок.'],
- ['Окна на том берегу','Повтори световой сигнал с верфи.'],
- ['Ночная развозка','Доставь расписания тем, кого забыли в парке.'],
- ['Отыскать ведомость','Поговори с Глебом у вокзала.','rail'],
- ['Запасной ключ','Попроси начальницу парка вернуть рейс.'],
- ['Подменный водитель','Выбери порядок сбора пассажиров.'],
- ['Временный маршрут','Веди автобус и открывай двери на остановках клавишей E.'],
- ['Старая пристань','Выясни, что случилось с Никой.'],
- ['За четыре года','Скажи сестре, почему ты перестал приходить домой.'],
- ['Кому отдать запись','Выбери, кто решит судьбу маршрута.'],
- ['Последний круг','Собери подтверждения и отвези запись адресату.'],
- ['Рассвет','Узнай, что стало с ночным автобусом.'],
- ['Последний 68-й','История завершена. В журнале открыты ролики и повторное прохождение.']
+ ['Разбудить печатника','Ника ждёт у типографии. Весь квартал выселяют до утра.','press'],
+ ['Красная полоса','Сними две машины из окна фотосалона. Важен момент, когда виден борт.','shop12'],
+ ['Двойная печать','В типографии совмести оттиск с архивным листом.','press'],
+ ['Чей это номер?','Обсуди с Глебом, кому доверить номерной знак.','bus'],
+ ['Лови зелёный','Пройди скоростной коридор на Южном кольце до конца ночной смены.','south'],
+ ['Звонок с причала','У грузовой станции ждёт крановщик. Река вышла из берегов.','rail'],
+ ['Магнит','Подними два ящика с пометкой «Архив» на портовом кране.','truck'],
+ ['Шлюзы','Запусти насосы. Выставь нужный уровень в каждом резервуаре.','fire'],
+ ['Кто на крыше?','Свяжись с Никой через дежурного. Помощи просят с разных концов порта.','shop4'],
+ ['Огни на воде','Найди людей на крышах с воздуха и передай координаты спасателям.','shop4'],
+ ['Номер из прошлого','Воронова узнала подпись на найденном листе. Встреться у депо.','rail'],
+ ['Медный фургон','Не теряй фургон из виду, пока Ника сверяет маршрут с фотографиями.','cars'],
+ ['Минутная стрелка','Сопоставь поездки и установи порядок четырёх событий.','taxi'],
+ ['Кому верить?','Задай Глебу вопрос, который он избегал двадцать лет.','bus'],
+ ['Лишний на снимке','На перроне найди человека, которого описал Глеб.','rail'],
+ ['Семь секунд тишины','Соня перехватила фрагмент ночного эфира. Найди её у студии.','press'],
+ ['Живой голос','Совмести две звуковые волны, чтобы услышать пропущенную фразу.','shop13'],
+ ['Монтажная','Собери диалог из четырёх фрагментов записи.','shop12'],
+ ['Открытый микрофон','Реши с Соней, что передать в эфир.','press'],
+ ['Режиссёр','Переключай камеры в прямом эфире по подсказкам режиссёра.','press'],
+ ['Залог','Ника получила ключ от выставки в «Орбите». Поговори с ней у входа.','bank1'],
+ ['Исчезающие чернила','Найди три фрагмента на афише с помощью ультрафиолетовой лампы.','bank1'],
+ ['Пятый слой','Поверни фрагменты печати так, чтобы собрать цельный рисунок.','press'],
+ ['Цена квартала','Последний разговор перед ограблением. Выбери судьбу пластины.','agent'],
+ ['Ограбление «Меридиана»','Войди в банк и забери медную пластину с подлинными подписями.','bank0'],
+ ['До рассвета','Уйди от патруля с пластиной. Если догонят, погоню можно повторить.'],
+ ['Первая полоса','Посмотри, что стало с кварталом и командой.'],
+ ['Эпилог','История завершена. В журнале доступны открытые сцены и повтор.']
 ]
-const chapterNo=()=>novel.phase<8?0:novel.phase<16?1:2
-const footMission=()=>storyActive&&lessons[novel.phase][2]?spot(lessons[novel.phase][2]):null
-let storyActive=!!novel.tracking
+const chapterNo=()=>min(4,floor(novel.phase/5))
 const currentLine=()=>lessons[novel.phase][0]
+const footMission=()=>storyActive&&!task&&lessons[novel.phase][2]?spot(lessons[novel.phase][2]):null
+let storyActive=!!novel.tracking
+const cityTalks={
+ 0:[2,['Лёш, наш дом снесут в пятницу. Тут написано, что я согласилась.','А я в тот день была в больнице. Откуда у них моя подпись?','Смотри на край листа. Красная полоса. Такие же машины стояли под окнами. Камера уже в фотосалоне.']],
+ 3:[0,['Половину города печатали этой краской. Я сам крутил вал, пока его не списали.','Номер с фото ведёт в порт. Кто-нибудь ещё видел снимок?'],
+  [['Показать Нике','Она заметила на двери знак прилива. На заезд даст тебе запас времени.'],['Отправить Соне','Она узнала маршрут по отражению в окне. На кольце пригодится её подсказка.']]],
+ 5:[7,['Ящики с адресами лежали на плавучем складе. Теперь половина под водой.','Вон там мой напарник. Не дождался катера и полез вытаскивать бумаги.','Бери управление. Выбирай только ящики с жёлтой полосой. Остальные пусты.']],
+ 8:[2,['В двух ящиках нашлись три печатные формы. От первой до третьей, по номеру. А ещё там фото папы.','На крыше мигают фонарики. Кого отметим первым?'],
+  [['Начнём с маяка','Я направлю катер к маяку. Ты веди луч от него.'],['Сначала механики','Тогда синие крыши. Они знают, где искать остальных.']]],
+ 10:[3,['На каждой форме крошечный скол слева. Такой был только на станке твоего отца.','Глеб сказал, что сдал его в лом. Однако сегодня станок увезли из салона.','Фургон медного цвета выезжает на проспект. Держи его в поле зрения.']],
+ 13:[0,['Слушай. Твой отец собрал пять пластин для одной гравюры. На них расписался весь двор.','Я отдал станок, когда нам по три месяца не платили. А четвёртую пластину забрал пассажир с перрона.'],
+  [['Спросить про пассажира','Тёмный костюм, синий чемодан. Билет он держал в руке.'],['Показать отцовское фото','Вон он, за твоим отцом. Тёмный костюм, синий чемодан. Он узнает фотографию.']]],
+ 15:[4,['Четвёртая пластина у нас. В чемодане была ещё и кассета. Кто сейчас пишет на кассетах?','На ленте голос твоего отца. Семь секунд кто-то записал дважды. Один голос перекрывает другой.','В электронике есть старый микшер. Совмести дорожки, а я найду магнитофон.']],
+ 18:[4,['Эту запись услышит весь район. Если Глеб назовёт подписантов, жильцам придётся отвечать на вопросы.','Он готов к прямому эфиру. Ты как?'],
+  [['Показать оригиналы','Пусть зрители сами сравнят подписи. Дам тебе больше времени на смену камер.'],['Скрыть имена жильцов','На экране останутся только лица и карта. Я возьму разговор на себя.']]],
+ 20:[2,['После эфира позвонила хранительница выставки в «Орбите». Отец оставил там последнюю афишу.','На свету это просто двор. В темноте проступают три метки и адрес хранилища.']],
+ 23:[3,['В «Меридиане» лежит пятая пластина. Завтра её переплавят, а послезавтра пригонят экскаваторы.','У меня есть место для неё в городском архиве. Соня предлагает отпечатать копии прямо на площади.','Как поступим с оригиналом, когда вынесем его из банка?'],
+  [['Передать в городской архив','Подписи проверят по очереди. Я дождусь каждого жильца.'],['Напечатать гравюру для всего двора','Тогда вызываю Глеба к станку. И пусть прихватит краску.']]]
+}
+const guestFor=n=>cityTalks[n]?.[0]
+const conclusions={
+ 1:'В отражении видна красная полоса на бумаге. Машины уехали с одного и того же двора.',
+ 2:'Края совпали, подписи тоже. Даты отличаются ровно на двадцать лет.',
+ 6:'Внутри лежат первые три пластины. Под крышкой нашёлся снимок старого станка.',
+ 7:'Насосы заработали. Вода уходит, но с крыши склада всё ещё подают сигналы.',
+ 11:'Фургон остановился у таксопарка. В журнале всплыл рейс, которого не было в отчёте.',
+ 12:'Глеб сдал станок уже после появления поддельного документа. Он не мог его напечатать.',
+ 16:'На ленте отец говорит о картине для соседей. Ты слышишь, как в студии хлопает дверь.',
+ 17:'«Подпись под рисунком не даёт права забрать у человека дом». Время вернуть эту фразу в эфир.',
+ 21:'Под краской читается название банка. «Меридиан». На афише не хватает кусочка неба.',
+ 22:'Пятая форма соединяет четыре остальных. Теперь понятно, зачем кому-то понадобилось её уничтожить.'
+}
 const novelPlaces=[
  ['press','Типография «Смена»','Парковая • Типография',143,-248,0x117671,'#6be7c9','ТИПОГРАФИЯ   /   СМЕНА'],
  ['bank0','Банк «Меридиан»','Западный район • Банк',-261,-124,0x174e76,'#68bdff','МЕРИДИАН   /   БАНК'],
@@ -7694,7 +7734,7 @@ for(const [id,name,place,x,bz,c,color] of novelPlaces){
     if(i===-1)throw Error('Missing story plot '+id)
     const lot=cityLots.splice(i,1)[0];lot.splice(3,3,22,17,8)
     const bank=id!=='press'
-    spots.push({id,x,z:bz+15,yaw:0,name,place,color,icon:bank?'bank':'novel',bank,act:bank?'Войти в банк':'Войти в типографию',info:bank?'Аркадное ограбление. Перехвати дронов в цифровом зале и доберись до финиша с добычей.':'Семейный цех Ники и Лёши. Во второй главе можно получить долю в деле.',pay:bank?(id==='bank0'?'32 000 ₽':'49 000 ₽'):'Доход от тиражей'})
+    spots.push({id,x,z:bz+15,yaw:0,name,place,color,icon:bank?'bank':'novel',bank,act:bank?'Войти в банк':'Войти в типографию',info:bank?'Зайди в операционный зал. Ограбление доступно только в финале пятой главы в «Меридиане».':'Семейный цех Ники и Лёши. Во второй главе можно получить долю в деле.',pay:bank?'Операционный зал':'Доход от тиражей'})
 }
 function storyExteriors(s){
     for(const [id,name,place,x,z,c,color,sign] of novelPlaces){
@@ -7717,18 +7757,6 @@ function storyExteriors(s){
         bake(g)
     }
 }
-function checkpoint(n,leg=0){
-    novel.phase=n;novel.leg=leg;save();storyBadge()
-}
-function leadToGoal(){
-    const a=footMission()
-    destination=a;mapPick=a.id
-    if(mode==='street')walker.yaw=atan2(a.x-walker.x,walker.z-a.z)
-    closeMenu();notify(lessons[novel.phase][1]);storyBadge()
-}
-function storyReceipt(ch,title,money,info){
-    openMenu('chapter','<small>Глава 0'+ch+'  /  '+titles[ch-1]+'   ✓</small><h1>'+title+'</h1><div class="tour">'+row('Получено',money,'earned')+row('Баланс',rub(account.cash))+'</div><p>'+info+'</p>'+btn(ch===3?'reelList':'plotGo',ch===3?'Пересмотреть катсцены':'Начать главу '+(ch+1),'yellow')+btn('resume','В город'))
-}
 function shopRoyalties(){
     return novel.since?floor(clip(Date.now()-novel.since,0,8*3600000)*6800/3600000):0
 }
@@ -7736,417 +7764,285 @@ function storyBadge(){
     const b=$('storyBtn')
     if(!b)return
     b.hidden=!['home','street'].includes(mode)||!!jobMode||!!task&&!task.plot
-    b.innerHTML=icon('novel')+'<span>'+(footMission()?'Сюжет · '+currentLine():novel.phase===0?'Начать сюжет':novel.phase===24?'История · Финал':'Сюжет · Глава '+(chapterNo()+1))+'</span><kbd>J</kbd>'
-}
-function pageMenu(){
-    if(task?.plot==='free'){
-        openMenu('story','<small>Погоня / '+spot(task.bankId).name+'</small><h2>До финиша</h2>'+row('Следующая метка',driveTarget().name)+'<p>Если патруль удержится рядом шесть секунд, ты потеряешь добычу.</p>'+btn('resume','Продолжить поездку','yellow')+btn('cancelTask','Отказаться от добычи'))
-        return
-    }
-    if(task&&!task.plot){notify('Сначала заверши текущее задание');return}
-    const n=novel.phase,i=chapterNo(),tip=lessons[n],end=n===24
-    const chapter=titles.map((title,j)=>'<div class="episode '+(j<i||end?'done':j===i?'current':'')+'"><i>0'+(j+1)+'</i><b>'+title+'</b><span>'+(j<i||end?'✓':j===i?(n%8+1)+' / 8':'Позже')+'</span></div>').join('')
-    const play=n===0?'Начать историю':n===8?'Начать главу 2':n===16?'Начать главу 3':task?'Вернуться за руль':'Продолжить'
-    const note=end?'Финал «'+reels[6+novel.flags.final][0]+'»':n===0?'Ника не вернулась с ночного рейса. В парке уверяют, что её автобус сегодня даже не выходил на линию.':tip[1]
-    openMenu('story','<small>Город смен　 /　 Сюжет</small><h1>Последний 68-й</h1><div class="episodes">'+chapter+'</div><div class="message"><b>'+tip[0]+'</b><p>'+note+'</p></div>'+
-        (end?btn('reelList','Пересмотреть ролики','yellow')+btn('again68','Пройти заново'):btn('plotGo',play,'yellow'))+
-        (task||footMission()?btn('plotLeave','Поставить сюжет на паузу'):btn('resume','Закрыть')))
+    b.innerHTML=icon('novel')+'<span>'+(footMission()?'Сюжет · '+currentLine():novel.phase===0?'Начать сюжет':novel.phase===27?'История · Финал':'Сюжет · Глава '+(chapterNo()+1))+'</span><kbd>J</kbd>'
 }
 function pressMenu(){
     if(novel.since){
         openMenu('press','<small>Семейное дело</small><h1>Типография «Смена»</h1>'+row('Твоя доля','6 800 ₽ / ч')+row('Уже получено',rub(novel.received))+row('В кассе',rub(shopRoyalties()),'earned')+btn('pressCollect','Собрать доход','yellow')+btn('resume','Закрыть'))
     }else pageMenu()
 }
+let conversation=null
+function checkpoint(n){
+    novel.phase=n;novel.tracking=storyActive=n<27
+    save();storyBadge()
+}
+function pageMenu(){
+    if(task&&!task.plot){notify('Сначала заверши текущее задание');return}
+    const n=novel.phase,i=chapterNo(),tip=lessons[n],end=n===27
+    const chapter=titles.map((title,j)=>'<div class="episode '+(j<i||end?'done':j===i?'current':'')+'"><i>0'+(j+1)+'</i><b>'+title+'</b><span>'+(j<i||end?'✓':j===i?min(n-j*5+1,j===4?7:5)+' / '+(j===4?7:5):'Позже')+'</span></div>').join('')
+    const play=task?'Продолжить поездку':end?'Смотреть сцены':!n&&!novel.seen.length?'Начать историю':n>=25?'Продолжить':tip[2]===nearby?.id?'Начать задание':'К месту задания'
+    const note=end?finalStory():n===0?'Кто-то продал дома целого квартала. На договоре стоит подпись твоей сестры. До сноса осталось пять ночей.':tip[1]
+    openMenu('story','<small>Город смен　 /　 Сюжет</small><h1>Пятый оттиск</h1><div class="episodes">'+chapter+'</div><div class="message"><b>'+tip[0]+'</b><p>'+note+'</p></div>'+
+        (end?btn('reelList',play,'yellow')+btn('againPrint','Пройти заново'):btn('plotGo',play,'yellow'))+
+        '<div class="pair">'+(!task&&tip[2]?btn('plotTrack','Поставить метку'):'')+btn('resume','Закрыть')+'</div>'+
+        (storyActive||task?btn('plotLeave','Поставить сюжет на паузу','plotPause'):''))
+}
+function finalStory(){
+    return (novel.flags[23]?'Пять красок. Весь двор получил по экземпляру гравюры.':'Подлинник в архиве. Снос отменён решением суда.')+' '+(novel.flags[18]?'Имена соседей остались между вами.':'После эфира соседи сами пришли за своими подписями.')+' '+(novel.flags[13]?'Глеб отдал тебе отцовский фотоаппарат.':'Глеб согласился давать показания.')
+}
+function storyWrap(){
+    const chapter=chapterNo(),fresh=novel.paid<=chapter
+    if(fresh){
+        novel.paid=chapter+1
+        account.cash+=chapterPay[chapter]
+        earnXP('side')
+        if(chapter===1&&!novel.since)novel.since=Date.now()
+        if(chapter===4)takings.wins++
+    }
+    const note=[
+        'На обороте первого листа проступило название причала. Завтра там закрывают шлюзы.',
+        'Катер снял людей с крыш. Ника оформила твою долю в типографии. Прибыль можно забирать в телефоне.',
+        'Пассажир вернул четвёртую пластину. В кармане чемодана лежала кассета с пометкой «Не стирать».',
+        'Снос отложили до утра. Времени хватит на одно последнее дело.',finalStory()][chapter]
+    novel.phase=chapter===4?27:(chapter+1)*5
+    novel.tracking=storyActive=false
+    destination=null;save();tone(634);storyBadge()
+    openMenu('chapter','<small>Глава 0'+(chapter+1)+'　 /　 Завершено</small><h1>'+titles[chapter]+'</h1><p>'+note+'</p><div class="tour">'+row('Награда',fresh?'+'+rub(chapterPay[chapter]):'Уже получена','earned')+row('Баланс',rub(account.cash))+'</div>'+btn(chapter===4?'reelList':'plotGo',chapter===4?'Смотреть сцены':'Начать главу '+(chapter+2),'yellow')+btn('resume','В город'))
+}
 function nextBeat(){
-    const n=novel.phase+1
-    if(![8,16,24].includes(n)){checkpoint(n);continuePlot();return}
-    const ch=n/8,paid=novel.paid>=ch,amount=paid?0:[0,4200,7900,novel.flags.final?43500:46500][ch]
-    if(!paid){novel.paid=ch;account.cash+=amount;earnXP(['','courier','side','bus'][ch])}
-    novel.tracking=storyActive=false;checkpoint(n)
-    const result=['','На записи Ника везёт людей к реке. Кто и зачем отменил рейс?','Типография приносит 6 800 ₽ в час. Забирай доход в телефоне. Глеб вызвал начальницу парка.',(novel.flags.family?'Ника оставила тебе ключ от папиного гаража на память.':'В воскресенье вы с Никой впервые за четыре года пообедаете вместе.')+' '+(novel.flags.final?'Соня будет выходить в эфир из автобуса каждую пятницу.':'Глеб оставил два места в первом ряду для вас с сестрой.')][ch]
-    storyReceipt(ch,ch===3?reels[6+novel.flags.final][0]:titles[ch-1],paid?'Уже получено':rub(amount),result)
+    const n=novel.phase
+    if([4,9,14,19,26].includes(n)){storyWrap();return}
+    checkpoint(n+1);destination=footMission()
+    if(n===24){launchPursuit();return}
+    if(n===25){continuePlot();return}
+    const a=lessons[n+1]
+    openMenu('chapter','<small>Глава 0'+(chapterNo()+1)+'　 /　 '+titles[chapterNo()]+'</small><h2>'+lessons[n][0]+'　✓</h2>'+
+        (conclusions[n]?'<p>'+conclusions[n]+'</p>':'')+'<div class="message"><b>'+a[0]+'</b><p>'+a[1]+'</p></div>'+btn('plotGo',a[2]===lessons[n][2]?'Продолжить':'К месту задания','yellow')+btn('plotTrack','Добраться самостоятельно'))
+}
+function rememberFilm(id,next){
+    cinema(id,()=>{
+        if(!novel.seen.includes(id))novel.seen.push(id)
+        save();next()
+    })
+}
+function continuePlot(fast=true){
+    if(task){if(task.plot)closeMenu();return}
+    const n=novel.phase
+    if(n===27)return pageMenu()
+    if(!storyActive)checkpoint(n)
+    const sceneId=n===0?0:n===10?1:-1
+    if(sceneId>=0&&(!novel.seen.includes(sceneId)||sceneId===1&&novel.replayMid))return rememberFilm(sceneId,()=>{novel.replayMid=false;save();continuePlot(fast)})
+    if(n===25)return launchPursuit()
+    if(n===26)return rememberFilm(novel.flags[23]?3:2,storyWrap)
+    const a=footMission()
+    if(!a)return
+    if(!fast){
+        destination=a;mapPick=a.id
+        if(mode==='home')enterStreet('home')
+        if(!driving)walker.yaw=atan2(a.x-walker.x,walker.z-a.z)
+        closeMenu();notify(a.place+' · '+currentLine());return
+    }
+    if(mode!=='street'||driving||dist(a,walker)>5.05)enterStreet(a.id,true)
+    else closeMenu()
+    meet(a)
 }
 function meet(a){
-    if(a!==footMission())return false
-    destination=null;const n=novel.phase
-    if(n===4)cinema(1,()=>{if(!novel.seen.includes(1))novel.seen.push(1);nextBeat()})
-    if(n===10)nextBeat()
-    if(n===1)converse(4,'road','Лёша? У тебя точно такая же родинка. Я Соня. Ника оставила мне приёмник и сказала, что ты поймёшь.',[
-        ['Она была одна?','Сначала да. Потом из темноты вышли люди в рабочих куртках. Слушай частоту девяносто шесть и восемь.'],
-        ['Откуда ты её знаешь?','Она возила мою маму с верфи. Настрой 96,8. Ещё позавчера я там крутила прогноз погоды.']
-    ],i=>{novel.flags.intro=i;nextBeat()})
-    if(n===15)converse(0,'depot','Это моя подпись на пустой ведомости. Валидатор сломался осенью. Я месяцами отмечал ноль пассажиров. Думал, его починят.',[
-        ['Расскажешь Вороновой сам.','Страшно. Но я устал прятаться за спинами ребят. Встретимся в боксе.'],
-        ['Я поеду с тобой.','Как твой отец. Тот тоже всегда стоял рядом, когда я получал по шапке. Поехали в парк.']
-    ],i=>{novel.flags.gleb=i;nextBeat()})
+    if(!a||a!==footMission()||driving||task)return false
+    const n=novel.phase
+    clearResponder();clearControls();destination=null
+    if(cityTalks[n])startExchange(a)
+    else if(n===24)branchOffice(a.id,true)
+    else if(n===4||n===11)streetTrial(n)
+    else if([1,6,9,14,19].includes(n))openSet(n)
+    else openDesk(n)
     return true
 }
-function continuePlot(){
-    if(task){closeMenu();return}
-    const n=novel.phase,f=novel.flags
-    if(n===24){pageMenu();return}
-    if(driving){closeMenu();notify('Остановись и выйди из машины клавишей E');return}
-    clearResponder();novel.tracking=storyActive=true;save()
-    if(footMission()){leadToGoal();return}
-    const cut={0:0,7:2,11:3,16:4,19:5,23:6+f.final}[n]
-    if(cut!=null){
-        cinema(cut,()=>{if(!novel.seen.includes(cut))novel.seen.push(cut);nextBeat()});return
-    }
-    if([3,9,14,18,22].includes(n)){storyDrive('case');return}
-    if([2,6,13].includes(n)){openClue();return}
-    const saveReply=k=>i=>{f[k]=i;nextBeat()}
-    if(n===5)converse(0,'depot','Не трогай конверт на столе. Я сам его отдам. Лучше посмотри на эти обрывки. С кого начнём?',[
-        ['Что в конверте?','Заявление об уходе. Твой отец учил меня никогда не бросать машину на линии. А я бросил.'],
-        ['Покажи билеты.','Дата на сгибе. Смотри внимательно. Один билет напечатан уже после полуночи.']
-    ],saveReply('desk'))
-    if(n===8)converse(4,'studio',f.intro?'Мама узнала голос Ники. Я могу свести тебя с её сменщицей.':'Я нашла двоих из тех, в рабочих куртках. Заехать к ним или сперва проверить диспетчерскую?',[
-        ['Начну с рабочих на западной стороне.','Жди у старой пристани. Женщина с зелёной сумкой собирает подписи всех, кто ехал в том автобусе.'],
-        ['Проверю журнал на севере.','Тогда держи курс на обсерваторию. Когда диспетчер не спит, он смотрит там в телескоп.']
-    ],saveReply('witness'))
-    if(n===12)converse(4,'studio',f.witness?'В журнале шестьдесят восьмой отменён за неделю до звонка. Давай напечатаем новое расписание в вашем семейном цехе.':'Сорок подписей! Загрузим станок. Заказ на листовки запустит ваш семейный цех.',[
-        ['Напечатаем расписание и номер студии.','Готово. Если будут вопросы, я отвечу сама. Помоги прочитать световой сигнал у реки.'],
-        ['Добавь на листовки карту остановок.','Так понятнее, чем старые таблички. Посмотри на окна за рекой. Видишь, мигают по очереди?']
-    ],i=>{f.flyer=i;novel.since||=Date.now();nextBeat()})
-    if(n===17)converse(0,'depot',f.gleb?'Хорошо, что мы пришли вместе. Осталась одна машина. Ника у старой пристани, её автобус встал. За кем едем сначала?':'Я признался Вороновой. Она дала нам запасной автобус. Ника сломалась у пристани. Кого заберём по пути?',[
-        ['Сначала вывезем людей с северной смены.','Тогда заезжаем к проходной, объезжаем парк и берём курс на пристань. На каждой метке остановись и нажми E.'],
-        ['Сначала на юг, к бригаде у озера.','Верно, там и навеса нет. Останавливайся у жёлтых кругов и нажимай E. Я буду считать пассажиров.']
-    ],saveReply('order'))
-    if(n===20)converse(2,'pier','Я думала, ты после похорон злишься на меня. Ты не приехал за папиными вещами. Я так и вожу его ключи в бардачке.',[
-        ['Боялся, что без него дом будет пустым.','Я тоже. Давай в воскресенье сварим его ужасный суп. Я даже нашла банку с той самой приправой.'],
-        ['Мне казалось, что ты больше не хочешь меня видеть.','Я звонила каждое воскресенье. Потом перестала, чтобы ты сам захотел прийти. Держи ключ от гаража.']
-    ],saveReply('family'))
-    if(n===21)converse(2,'pier','Это запись всей смены. Слышно каждого пассажира. Воронова готова пересмотреть решение, а Соня ждёт нас в эфире. Куда едем?',[
-        ['Отдать запись в парк и вернуть рейс.','Тогда нужны подписи с двух последних остановок. Я сяду рядом. На этот раз ведёшь ты.'],
-        ['Рассказать о рейсе по радио.','Сначала спросим у пассажиров разрешение на эфир. Если согласятся, везём запись Соне.']
-    ],saveReply('final'))
+function startExchange(at){
+    const [id,lines,options]=cityTalks[novel.phase]
+    const g=extra('meet',id)
+    const to=atan2(at.x-walker.x,walker.z-at.z)
+    walker.yaw=to;walker.pitch=-.024
+    conversation={at,id,lines,options,actor:g,i:0,t:0,clock:0,reply:false}
+    exchangeCard()
+    animateExchange(0)
 }
-// Three tactile clues. A failed attempt never advances a checkpoint.
-let clue=null
-function openClue(){
-    clue={dial:938,placed:[],error:'',ready:false,shown:false,echo:[2,0,3,1,2]}
-    cluePanel()
+function exchangeCard(){
+    const d=conversation,choose=d.options&&d.i===d.lines.length-1&&!d.reply
+    const line=d.reply?d.reply:d.lines[d.i]
+    d.t=0;d.choose=!!choose
+    openMenu('talk','<section class="talkCard"><small>'+peoplePack.actors[d.id].name+'　 /　 '+d.at.name+'</small><p id="quote">'+line+'</p><div id="options">'+
+        (choose?d.options.map(([txt],i)=>btn('say'+i,'<i>'+(i+1)+'</i>'+txt)).join(''):btn('talkNext',d.i===d.lines.length-1?'Договорились　E':'Дальше　E','yellow'))+'</div></section>')
 }
-function cluePanel(){
-    const n=novel.phase,c=clue
-    if(!c)return
-    let body='',footer=''
-    if(n===2){
-        const d=abs(968-c.dial),power=clip(100-d*3,0,100)
-        body='<p>На корпусе выцарапано «Соня · 96,8». Поймай чистый сигнал.</p><div class="tuner"><strong>'+ (c.dial/10).toFixed(1).replace('.',',')+' <small>FM</small></strong><div><i style="left:'+((c.dial-920)/.85)+'%"></i></div><b style="width:'+power+'%"></b></div><div class="pair">'+[-10,-1,1,10].map(v=>btn('dial'+v,(v>0?'+':'−')+abs(v/10).toFixed(1))).join('')+'</div>'
-        c.ready=!d
-        footer=c.ready?'Диспетчер　·　«Машина 68, отзовитесь. На Речной нашли ваш жетон. Возвращайтесь в бокс четыре».':d<6?'…Речная… четыре…':'[ Помехи ]'
-    }else if(n===6){
-        const scraps=['00:17　/　Речная','23:58　/　Библиотека','00:21　/　Восточный парк','23:35　/　Площадь']
-        body='<p>Рейс начался вчера в 23:35. Собери билеты от первого к последнему.</p><div class="scraps">'+scraps.map((s,i)=>btn('pickSlip'+i,(c.placed.includes(i)?'<b>'+(1+c.placed.indexOf(i))+'　</b>':'')+s,c.placed.includes(i)?'marked':'')).join('')+'</div>'
-        c.ready=c.placed.join('')==='3102'
-        footer=c.ready?'Билет пробит в 00:17. Через четыре минуты Соня включила камеру.':c.placed.length===4?'Время не сходится. После 23:58 наступает следующий день.':'Билетов в ленте　'+c.placed.length+' / 4'
-        body+=btn('clearSlip','Разложить заново')
-    }else if(n===13){
-        body='<p>Смотри, в каком порядке загораются окна. Затем повтори сигнал.</p><div class="nightWindows">'+[0,1,2,3].map(i=>btn('lamp'+i,''+(i+1),'window'+i)).join('')+'</div>'+btn('signal','Показать сигнал ещё раз')
-        c.ready=c.placed.length===c.echo.length
-        footer=c.ready?'Есть ответ с верфи. Ждут на трёх остановках.':c.error|| (c.shown?'Верно　'+c.placed.length+' / 5':'Нажми «Показать сигнал ещё раз»')
-    }
-    openMenu('clue','<small>Глава 0'+(chapterNo()+1)+'　/　Улика</small><h2>'+currentLine()+'</h2>'+body+'<p class="feedback">'+footer+'</p>'+(c.ready?btn('solve68','Продолжить','yellow'):'')+btn('rest68','Отложить'))
-    if(n===13&&!c.started){c.started=true;flashSignal()}
+function advanceExchange(answer){
+    const d=conversation
+    if(!d)return
+    if(d.choose){
+        if(!d.options[answer])return
+        novel.flags[novel.phase]=answer;d.reply=d.options[answer][1];save();exchangeCard()
+    }else if(++d.i<d.lines.length)exchangeCard()
+    else{conversation=null;closeMenu();nextBeat()}
 }
-function flashSignal(){
-    const c=clue
-    c.shown=false;c.placed=[];c.error='';const run=c.run=(c.run||0)+1
-    const blink=i=>{
-        if(c!==clue||run!==c.run||overlay!=='clue')return
-        for(const e of document.querySelectorAll('.nightWindows button'))e.classList.remove('lit')
-        if(i>=10){c.shown=true;cluePanel();return}
-        if(!(i%2)){
-            const k=c.echo[i/2];document.querySelector('.window'+k).classList.add('lit')
-            document.querySelector('.feedback').textContent='Запомни огни　'+(i/2+1)+' / 5';tone(230+k*92,.19)
-        }
-        setTimeout(()=>blink(i+1),i%2?175:554)
-    }
-    setTimeout(()=>blink(0),450)
+function animateExchange(dt){
+    const d=conversation
+    if(!d)return
+    d.t+=dt;d.clock+=dt
+    courier.street(dt,walker)
+    streetCast(boulevard)
+    const g=d.actor,w=g.o.position
+    if(boulevard.userData.player)boulevard.userData.player.visible=false
+    const angle=atan2(walker.x-w.x,walker.z-w.z)
+    const t=d.clock,say=d.t<min(5,$('quote').textContent.length*.055)
+    g.o.rotation.y=angle+.045*sin(t*2.7)
+    const pose=d.choose||!say?'idle':(d.i+g.id)%3===1&&d.t<1.38?'point':'explain'
+    perform(g,t,pose,say,.078*cos(t),0,.077*sin(t*2),d.reply?.52:.16)
+    handTalk(g,t,say);softenGesture(g,t)
+    g.o.updateMatrixWorld(true)
+    const distance=1.69
+    eye.position.set(w.x+distance*sin(angle),1.58,w.z+distance*cos(angle))
+    eye.lookAt(w.x,1.21,w.z);useWorld(boulevard)
 }
-function clueAction(code){
-    const c=clue,n=novel.phase
-    if(code==='rest68'){clue=null;closeMenu();return}
-    if(!c)return
-    if(code==='solve68'&&c.ready){clue=null;nextBeat();return}
-    if(n===2&&/^dial-?1(0)?$/.test(code)){c.dial=clip(c.dial+Number(code.slice(4)),920,1005);tone(c.dial===968?756:154,.072)}
-    else if(n===6&&code==='clearSlip')c.placed=[]
-    else if(n===6&&/^pickSlip[0-3]$/.test(code)){
-        const k=+code.at(-1)
-        if(c.placed.includes(k))c.placed.splice(c.placed.indexOf(k),1)
-        else c.placed.push(k)
-        tone(432,.073)
-    }else if(n===13&&code==='signal'){flashSignal();return}
-    else if(n===13&&/^lamp[0-3]$/.test(code)&&c.shown&&!c.ready){
-        const k=+code.at(-1)
-        if(c.echo[c.placed.length]===k){c.placed.push(k);c.error='';tone(230+k*92,.19)}
-        else{c.error='Сигнал сбился. Начни с первого окна.';c.placed=[];tone(143)}
-    }else return
-    cluePanel()
-}
-function storyDrive(type,bankId='bank0'){
-    const free=type==='free',n=novel.phase,f=novel.flags,i=free?0:novel.leg
-    const to=(id,act)=>{const a=spot(id);return [...laneStop(a.x,a.z),a.place,act]}
-    const at=(k,act)=>[...cabStops[k],act]
-    const north=[27,33,34,32,31,30],south=[21,20,19,29,31,30]
-    const routes={
-        3:['courier',[at(8,'Забрать жетон'),at(7,'Проверить скамейку'),to('bus','Подъехать к боксу')],['Соня  ·  На жетоне номер 04.','Соня  ·  У библиотеки нашли перчатку Ники.','Глеб  ·  Я открыл боковые ворота. Жду.']],
-        9:['bus',f.witness?[at(35,'Взять журнал'),at(38,'Найти запись смены'),at(40,'Проверить время'),to('press','Позвать Соню')]:[at(30,'Встретить сменщицу'),at(31,'Собрать подписи'),at(17,'Подобрать Соню'),to('press','Доставить список')],f.witness?['Диспетчер  ·  Записи лежат под телескопом.','Соня  ·  Полистай журнал за прошлую неделю.','Соня  ·  А где подпись водителя?','Соня  ·  Студия над цехом. Дверь сбоку.']:['Соня  ·  Ищи зелёную сумку.','Соня  ·  Ещё двенадцать человек на верфи.','Соня  ·  Я на площади. Дождусь тебя.','Соня  ·  Поехали в студию.']],
-        14:['press',[at(18,'Раздать листовки'),at(26,'Оставить пачку'),at(14,'Встретить смену'),to('rail','Припарковаться')],[f.flyer?'Соня  ·  На карте семь остановок.':'Соня  ·  Телефон студии уже разрывается.','Соня  ·  Раздай у моста, там ещё сухо.','Соня  ·  Мама дозвонилась. Ника с ней!','Глеб  ·  Лёш, нам надо поговорить.']],
-        18:['bus',(f.order?south:north).map(k=>at(k,'Открыть двери')),['Глеб  ·  Осторожнее на поворотах.','Глеб  ·  Закрываю двери. Поехали.','Глеб  ·  Кто оставил зонт у кабины?','Глеб  ·  Звонят с верфи. Ещё успеем.','Глеб  ·  Тот самый четвёртый огонёк.','Глеб  ·  Вон Ника! Высади людей у причала.']],
-        22:['bus',f.final?[at(19,'Спросить бригаду'),at(10,'Записать пассажиров'),at(8,'Забрать микрофон'),to('press','Начать эфир')]:[at(32,'Забрать подписи'),at(11,'Забрать ведомость'),at(27,'Встретить Глеба'),to('bus','Передать документы')],f.final?['Ника  ·  Мама Сони сама хочет поговорить.','Ника  ·  Имён не называем. Договорились.','Соня  ·  Микрофон на остановке под крышей.','Соня  ·  Десять секунд до эфира!']:['Ника  ·  Все сорок подпишут. Спорим?','Ника  ·  Последняя печать в парке.','Глеб  ·  Здесь у меня уже очередь.','Воронова  ·  Жду вас у бокса.']]
-    }
-    const [start,steps,lines]=free?[bankId,[at(25,'Пройти метку'),to(bankId==='bank0'?'press':'agent','Забрать добычу')],[]]:routes[n]
-    clearResponder();enterStreet(start,true)
-    if(i>0||n===22&&!free){
-        const [x,z]=i?steps[i-1]:cabStops[30]
-        Object.assign(walker,{x,z})
-    }
-    const bus=!free&&n===18
-    if(bus){
-        const line=busLines[3],body=busFleet[3]??=makeBus(line)
-        auto.body?.o.removeFromParent()
-        parkedCar=null;auto.id=BUS_ID;auto.body=body;boulevard.add(body.o)
-        driving=walker.auto=true;driveView=0;orbit=0;busSpec.color=line.tint;resetCar();animateDoors(0)
-    }else seat(true)
-    task={plot:type,id:bus?4:7,stage:i,steps,lines,bankId,damage:0,seconds:0,call:free?'Погоня':bus?'Рейс № 68':currentLine()}
-    if(bus)Object.assign(task,{line:busLines[3],waiting:0,people:novel.people||0,boarded:novel.boarded||0})
-    destination=null;markTask()
-    if(free)startChase()
-    closeMenu();driveCamera()
-    notify(free?'Розыск · доберись до меток':lines[i])
-}
-function stopPlot(){
-    if(!task?.plot)return
-    if(task.id===4)animateDoors(0)
-    clearChase();task=null;markTask()
-    auto.body?.o.removeFromParent();auto.body=null;auto.id=-1;parkedCar=null;unseat();destination=null
-    closeMenu()
-}
-function plotAction(){
-    if(task.id===4){busStop();return}
-    finishLeg()
-}
-function finishLeg(){
-    const t=task,id=t.bankId,free=t.plot==='free'
-    if(t.stage+1<t.steps.length){
-        t.stage++
-        if(!free){
-            if(t.id===4){novel.people=t.people;novel.boarded=t.boarded}
-            checkpoint(novel.phase,t.stage)
-        }
-        markTask();tone(553);notify(free?'Последняя метка • '+driveTarget().name:t.lines[t.stage]);return
-    }
-    stopPlot()
-    if(free){bankPaid(id);return}
-    if(t.id===4){
-        novel.people=novel.boarded=0
-        if(novel.paid<3&&!novel.busCredited){
-            novel.busCredited=true
-            account.bus.runs++;account.bus.people+=t.boarded
-        }
-    }
-    nextBeat()
+function leaveStory(){
+    if(conversation)conversation=null
+    if(field)closeSet()
+    deskGame=null
+    if(task?.plot)stopPlot()
+    novel.tracking=storyActive=false;destination=null;save();closeMenu()
+    notify('Сюжет на паузе · продолжить на J')
 }
 function storyCommand(code){
-    if(overlay==='clue'){clueAction(code);return true}
+    if(overlay==='clue')return deskAction(code)
+    if(overlay==='field')return setAction(code)
     if(code==='story')pageMenu()
     else if(code==='cinNext'&&film)advanceFilm()
-    else if(code==='cinSkip'&&film&&!film.talk)advanceFilm(true)
-    else if(/^say[0-1]$/.test(code)&&film?.talk)answer(+code.at(-1))
-    else if(code==='plotGo'&&['story','chapter','retry'].includes(overlay))continuePlot()
-    else if(code==='plotLeave'||code==='cancelTask'&&task?.plot){
-        const free=task?.plot==='free'
-        stopPlot();if(!free)novel.tracking=storyActive=false
-        destination=footMission();save();closeMenu();notify(free?'Добыча потеряна':'Сюжет на паузе · продолжить на J')
-    }else if(code==='pressCollect'&&novel.since&&overlay==='press'){
+    else if(code==='cinSkip'&&film)advanceFilm(true)
+    else if(code==='talkNext'&&conversation)advanceExchange()
+    else if(/^say[0-1]$/.test(code)&&conversation)advanceExchange(+code.at(-1))
+    else if((code==='plotGo'||code==='plotTrack')&&['story','chapter','retry'].includes(overlay))continuePlot(code==='plotGo')
+    else if(code==='plotLeave'||code==='cancelTask'&&task?.plot)leaveStory()
+    else if(code==='pressCollect'&&novel.since&&overlay==='press'){
         const sum=shopRoyalties()
         if(sum>0){novel.received+=sum;novel.since=Date.now();account.cash+=sum;save();tone(652)}
         pressMenu()
-    }else if(code==='again68'&&novel.phase===24){
-        openMenu('ending','<small>Повтор истории</small><h2>Пройти другой путь?</h2><p>Город, деньги, цех и открытые ролики сохранятся. Выплаты за главы выдаются один раз.</p>'+btn('reset68','Начать с первой главы','yellow')+btn('story','Назад'))
-    }else if(code==='reset68'&&novel.phase===24&&overlay==='ending'){
-        novel.flags={};checkpoint(0);continuePlot()
-    }else if(code==='reelList'&&novel.phase===24){
+    }else if(code==='againPrint'&&novel.phase===27){
+        openMenu('ending','<small>Повтор истории</small><h2>Пройти другой путь?</h2><p>Деньги, цех и открытые ролики сохранятся. Выплаты за главы выдаются один раз.</p>'+btn('resetPrint','Начать с первой главы','yellow')+btn('story','Назад'))
+    }else if(code==='resetPrint'&&novel.phase===27&&overlay==='ending'){
+        novel.flags=[];novel.replayMid=true;checkpoint(0);rememberFilm(0,()=>continuePlot())
+    }else if(code==='reelList'&&novel.phase===27){
         const list=reels.map((r,i)=>novel.seen.includes(i)?btn('replay'+i,r[0]):'').join('')
-        openMenu('reels','<small>Последний 68-й　 /　 '+novel.seen.length+' из 8</small><h2>Сцены</h2><div class="pair movieList">'+list+'</div>'+btn('story','В журнал','yellow'))
-    }else if(/^replay[0-7]$/.test(code)&&overlay==='reels'&&novel.seen.includes(+code.at(-1)))cinema(+code.at(-1),()=>storyCommand('reelList'))
+        openMenu('reels','<small>Пятый оттиск　 /　 '+novel.seen.length+' из '+reels.length+'</small><h2>Сцены</h2><div class="pair movieList">'+list+'</div>'+btn('story','В журнал','yellow'))
+    }else if(/^replay[0-3]$/.test(code)&&overlay==='reels'&&novel.seen.includes(+code.at(-1)))cinema(+code.at(-1),()=>storyCommand('reelList'))
     else return false
     return true
 }
 
-// The vault is a standalone arcade room. Impulses interact only with its flying targets.
-const takings=account.vaults??={bank0:0,bank1:0,wins:0}
-let arena,raid=null,bankVisit=null,chase=null
-function branchOffice(id,story=false){
-    if(driving||task)return
-    if(!story&&dist(spot(id),walker)>6)return
-    bankVisit={id,story}
-    const wait=max(0,ceil((takings[id]-Date.now())/1000))
-    openMenu('branch','<small>'+(story?'Глава 03  /  Воронова':'Аркадное ограбление')+'</small><h1>'+spot(id).name+'</h1><p>'+(story?'Восстанови архив. Полицейский инспектор ждёт твоего решения.':'Пройди цифровой зал и уходи от погони на своей машине. Добыча засчитывается только на финише.')+'</p>'+
-        row('Цели',id==='bank0'?'7 дронов':'10 дронов')+row('Награда',story?'Зависит от финала':spot(id).pay,'earned')+
-        '<div class="message"><b>Оружие · 1 / 2</b><p>«Искра» стреляет быстро. «Волна» задевает несколько целей, но дольше заряжается. Целься мышью и нажимай на дронов. С клавиатуры — стрелки и пробел.</p></div>'+
-        (story||!wait?btn('raidStart',story?'Войти в хранилище':'Ограбить банк','yellow'):'<p>Перезагрузка банка · '+wait+' с</p>')+btn('resume','Выйти'))
+// Three driving sequences in the live street simulation. The crew lends a car if the player's is in limp mode.
+let shadowVan=null
+function plotCar(kind,steps,call){
+    clearResponder();closeMenu()
+    if(kind==='gates')southernStart()
+    else seat(true)
+    const loan=carHP()<40
+    task={plot:kind,id:7,stage:0,steps,call,lines:[],damage:0,seconds:0,loan}
+    destination=null;auto.detour=null
+    if(loan)notify('Глеб дал подменную машину до конца задания')
 }
-function buildVault(){
-    const s=scene(true),g=group(s)
-    s.background.setHex(0x051428)
-    s.userData.sun.castShadow=false
-    s.userData.sun.position.set(1,8,7)
-    s.add(new T.HemisphereLight(0x80eaff,0x59679c,1.3))
-    const rim=shine(0x4beced),gold=shine(0xffbf55)
-    box(g,0x172b44,0,2.1,-6.8,24,12,.44)
-    box(g,0x203345,0,-.116,0,28,.2,25)
-    for(let i=-9;i<=9;i++){
-        box(g,0x385265,0,.001,i,24,.015,.04)
-        box(g,0x385265,i,.002,0,.043,.015,24)
+function streetTrial(n){
+    if(n===4){
+        const pts=[[-2,324],[-22,364],[-66,365],[-110,375],[-98,431],[-105,463]]
+        plotCar('gates',pts.map(([x,z],i)=>[x,z,'Арка '+(i+1),'']),'Зелёный коридор')
+        task.limit=novel.flags[3]?78:94
+        markTask()
+        if(!task.loan)notify('Проезжай через зелёные арки со скоростью от 15 км/ч')
+    }else{
+        plotCar('tail',[[0,0,'Медный фургон','']],'Наблюдение')
+        const start={x:walker.x,z:walker.z},target=spot('taxi'),line=routeTo(start,target)
+        const car=courier.sedan('Van',0xe47526)
+        shadowVan={car,path:line,step:1,x:start.x,z:start.z,record:0,lost:0}
+        boulevard.add(car.o)
+        steerRide(shadowVan,22)
+        walker.yaw=atan2(shadowVan.x-walker.x,walker.z-shadowVan.z)
+        task.steps[0][0]=shadowVan.x;task.steps[0][1]=shadowVan.z
+        markTask()
+        if(!task.loan)notify('Держи фургон в кадре · дистанция 10–42 м')
     }
-    for(let k of [-1,1]){
-        for(let i=0;i<6;i++){
-            const t=group(g,k*(5.3+i*.97),0,-5.64+i*.29,-k*.3)
-            box(t,0x35485d,0,3.54,0,.946,7.08,.64)
-            for(let j=0;j<9;j++){
-                box(t,0x0f2136,0,.435+j*.745,.331,.864,.674,.066)
-                box(t,0x536378,0,.435+j*.745,.386,.764,.568,.063)
-                box(t,j%5?rim:gold,.217,.43+j*.745,.429,.169,.041,.046)
-            }
-        }
-        for(let i=0;i<7;i++){
-            box(g,0x274159,k*7,3.38,-5+i*1.6,.47,8,.515)
-            box(g,rim,k*6.723,3.38,-5+i*1.6,.05,6,.073)
-            box(g,rim,k*4.76,.03,-5+i*1.6,.055,.018,1.37)
-        }
-    }
-    for(let [r,c,z] of [[3.48,0x122338,-6.16],[3.22,0x687381,-5.93],[3.01,rim,-5.82],[2.95,0x1d3448,-5.75],[2.68,0x334a60,-5.6]]){
-        tube(g,c,0,3.34,z,r,.176,r,64,pi/2)
-    }
-    for(let j=0;j<16;j++){
-        const a=tau*j/16
-        tube(g,iron,3.34*cos(a),3.34+3.34*sin(a),-5.73,.093,.239,.093,8,pi/2)
-        box(g,j%4?0x59748b:gold,2.43*cos(a),3.34+2.43*sin(a),-5.381,.293,.074,.071,0,0,a)
-    }
-    label(g,'17',0,3.61,-5.24,2.16,1.21,'#14283d','#82efea')
-    label(g,'АРХИВ',0,2.74,-5.244,2.16,.5,'#13283c','#ffe1a0')
-    bake(g)
-    const guns=[]
-    for(let j=0;j<2;j++){
-        const gun=group(s),t=j?gold:rim
-        box(gun,0x112036,0,0,.15,.197,.224,.563)
-        box(gun,0x417083,0,.076,-.182,.23,.157,.396)
-        for(let i of [-1,1]){
-            box(gun,t,.116*i,.089,-.175,.017,.041,.375)
-            if(j)tube(gun,0x436976,i*.134,.043,-.283,.078,.561,.078,16,pi/2)
-        }
-        tube(gun,t,0,.049,-.373,.093,.256,.1,18,pi/2)
-        for(let i=0;i<6;i++)box(gun,t,0,.119,.201-i*.042,.125,.018,.022)
-        bake(gun);guns.push(gun)
-    }
-    const drones=[]
-    for(let i=0;i<5;i++){
-        const o=group(s),core=group(o)
-        ball(core,0x143348,0,0,0,.464,.382,.326,2)
-        for(let k of [-1,1]){
-            box(core,0x437288,k*.407,.034,0,.324,.136,.177)
-            tube(core,ink,k*.544,.083,0,.203,.179,.236)
-            tube(core,rim,k*.544,.182,0,.234,.034)
-        }
-        tube(core,shine(0xf95739),0,0,.276,.274,.108,.274,28,pi/2)
-        tube(core,gold,0,0,.345,.158,.085,.158,22,pi/2)
-        bake(core);drones.push({o,i})
-    }
-    const ray=tube(s,rim,0,0,0,.033,1,.033)
-    return {s,guns,drones,ray}
+    closeMenu();positionCar(0);driveCamera()
 }
-function startRaid(){
-    if(!bankVisit||overlay!=='branch')return
-    const {id,story}=bankVisit
-    if(!story&&takings[id]>Date.now())return
-    arena??=buildVault()
-    raid={id,story,goal:id==='bank0'?7:10,count:0,clock:0,left:id==='bank0'?43:39,x:0,y:0,gun:0,cool:0,keys:new Set(),old:eye.fov}
-    for(const d of arena.drones){d.until=0;d.o.visible=true}
-    arena.ray.visible=false
-    openMenu('arcade','<div class="scope" id="scope"></div><div class="arcTop"><small>Цифровой зал</small><b id="score"></b>'+btn('raidExit','Выйти')+'</div><div class="arcKeys">'+btn('gun0','1　Искра','yellow')+'<span id="charge">Готово</span>'+btn('gun1','2　Волна')+'</div>')
-    const aim=e=>{
-        if(!raid||e.target.closest('button'))return
-        raid.x=e.clientX*2/innerWidth-1;raid.y=1-e.clientY*2/innerHeight
-    }
-    $('modal').onpointermove=aim
-    $('modal').onpointerdown=e=>{if(raid&&!e.target.closest('button')){aim(e);blast()}}
-    vaultFrame(0);prev=performance.now()
+function launchPursuit(){
+    if(novel.phase!==25||!storyActive||task)return
+    if(mode!=='street'||driving||dist(walker,spot('bank0'))>7)enterStreet('bank0',true)
+    plotCar('escape',[[walker.x,walker.z,'Оторвись от патруля','']],'Розыск')
+    startChase();closeMenu();driveCamera()
+    if(!task.loan)notify('Держись в движении, пока не закончится розыск')
 }
-function switchGun(i){
-    raid.gun=i
-    for(let k of [0,1])$('modal').querySelector('[data-cmd=gun'+k+']').classList.toggle('yellow',k===i)
-}
-function blast(){
-    const r=raid
-    if(!r||r.cool>0)return
-    const {guns,ray,drones}=arena
-    r.cool=r.gun?1.38:.237;r.shot=r.clock
-    const start=guns[r.gun].position.clone(),end=v3(r.x,r.y,.5).unproject(eye).sub(eye.position).normalize().multiplyScalar(10).add(eye.position)
-    let count=0
-    for(const d of drones){
-        if(!d.o.visible)continue
-        const pt=d.o.position.clone().project(eye)
-        const radius=(r.gun?.20:.079)*max(.78,eye.projectionMatrix.elements[5]/1.8)
-        if(hypot((pt.x-r.x)*eye.aspect,pt.y-r.y)>radius)continue
-        d.until=r.clock+1.09;d.o.visible=false
-        count++;end.copy(d.o.position);if(!r.gun)break
-    }
-    const dir=end.clone().sub(start)
-    ray.visible=true;ray.position.copy(start).lerp(end,.5);ray.scale.set(r.gun?.069:.021,dir.length(),r.gun?.069:.021)
-    ray.quaternion.setFromUnitVectors(v3(0,1,0),dir.normalize());ray.material=shine(r.gun?0xffbe55:0x84f5fe)
-    r.count+=count;tone(r.gun?263:559,.12,.08,'triangle',0,.22)
-    if(count)tone(855,.09,.07,'sine',.04)
-    if(r.count>=r.goal)endRaid(true)
-}
-function vaultFrame(dt){
-    if(!raid||document.hidden)return
-    const r=raid,{guns,ray,drones,s}=arena
-    r.clock+=dt;r.left-=dt;r.cool=max(0,r.cool-dt)
-    if(r.left<=0){endRaid(false);return}
-    const k=key=>+r.keys.has(key)
-    r.x=clip(r.x+(k('ArrowRight')-k('ArrowLeft'))*dt*1.22,-.95,.95)
-    r.y=clip(r.y+(k('ArrowUp')-k('ArrowDown'))*dt*1.34,-.88,.88)
-    eye.fov=max(56,Math.atan(.86/eye.aspect)*360/pi);eye.updateProjectionMatrix()
-    eye.position.set(0,3.13,7.73);eye.lookAt(0,3.13,0);eye.updateMatrixWorld()
-    for(const d of drones){
-        const {i,o}=d,t=r.clock*(r.id==='bank0'?.67:.845)+i*2.7
-        o.visible=d.until<=r.clock
-        o.position.set((i-2)*2.21+.769*sin(t*1.69),3.19+1.64*sin(t)+.15*cos(t*2.41),-1.08+.91*cos(t*.85))
-        o.rotation.z=.14*cos(t*1.73);o.rotation.y=-o.position.x*.081
-    }
-    guns.forEach((g,i)=>{
-        g.visible=i===r.gun
-        g.position.set(.352+.179*r.x,2.64+.096*r.y,6.865+(r.cool>.001?.095:0))
-        g.rotation.set(.193+r.y*.413,.09-r.x*.59,-.119,'YXZ')
-    })
-    if(r.clock-r.shot>.115)ray.visible=false
-    $('scope').style.left=((r.x+1)*50)+'%';$('scope').style.top=((1-r.y)*50)+'%'
-    text('score','Дроны '+r.count+' / '+r.goal+'　　 '+ceil(r.left)+' с')
-    text('charge',r.cool>0?'Заряд…':'Готово')
-    useWorld(s)
-}
-function endRaid(won,exit=false){
-    const r=raid;if(!r)return
-    eye.fov=r.old;eye.updateProjectionMatrix();raid=null
-    $('modal').onpointerdown=$('modal').onpointermove=null
+function stopPlot(){
+    if(!task?.plot)return
+    clearChase()
+    if(shadowVan)shadowVan.car.o.removeFromParent()
+    shadowVan=null;task=null;markTask()
+    auto.body?.o.removeFromParent();auto.body=null;auto.id=-1;parkedCar=null;unseat();destination=null
     closeMenu()
-    if(exit)return
-    if(!won){branchOffice(r.id,r.story);return}
-    storyDrive('free',r.id)
 }
-function bankPaid(id){
-    const amount=id==='bank0'?32000:49000
-    takings[id]=Date.now()+240000;takings.wins++;account.cash+=amount
-    earnXP('side');save()
-    openMenu('reward','<small>Розыск снят</small><h1>Добыча получена</h1>'+row(spot(id).name,rub(amount),'earned')+row('Удачные ограбления',takings.wins)+btn('resume','В город','yellow'))
+function plotAction(){}
+function finishLeg(){if(task?.plot){stopPlot();nextBeat()}}
+function failTrial(title,why){
+    stopPlot()
+    openMenu('retry','<small>Контрольная точка · '+currentLine()+'</small><h2>'+title+'</h2><p>'+why+'</p>'+btn('plotGo','Повторить этап','yellow')+btn('plotLeave','В город'))
+}
+function streetStoryTick(dt){
+    if(carHP()<6)return failTrial('Машина повреждена','Глеб даст подменную машину для повторной попытки.')
+    if(task.plot==='gates'){
+        if(task.seconds>task.limit)return failTrial('Закончилась смена','У кольца держись правее. Проезжай сквозь арки без остановки.')
+        if(dist(walker,driveTarget())<8.5&&auto.speed>=15/3.6){
+            tone(490+task.stage*74)
+            if(++task.stage===task.steps.length)return finishLeg()
+            markTask()
+        }
+    }else if(task.plot==='tail'){
+        const v=shadowVan
+        const d=dist(v,walker)
+        if(task.seconds>2)steerRide(v,dt*clip(11-(d-22)*.16,4,13))
+        const inFrame=d>0&&((v.x-walker.x)*sin(walker.yaw)-(v.z-walker.z)*cos(walker.yaw))/d>.38
+        const good=d>=10&&d<=42&&inFrame
+        if(good&&auto.speed>2.2)v.record+=dt
+        v.lost=clip(v.lost+(d>61||d<5?dt:-dt*1.72),0,8)
+        v.hint=!inFrame?'Развернись к фургону':d<10?'Увеличь дистанцию':d>42?'Фургон уходит':auto.speed<2.2?'Начни движение':'Идёт запись'
+        task.steps[0][0]=v.x;task.steps[0][1]=v.z
+        if(taskMarker)taskMarker.position.set(v.x,.055,v.z)
+        if(v.record>=12)return finishLeg()
+        if(v.lost>=8||v.step>=v.path.length)return failTrial('Сигнал потерян','Езжай за фургоном. Запись идёт, пока он перед тобой на расстоянии от 10 до 42 м.')
+    }else if(chase)pursuit(dt)
+}
+function streetStoryHUD(){
+    if(task.plot==='gates'){
+        const d=round(dist(walker,driveTarget()))
+        text('next','Арка '+(task.stage+1)+' из 6　·　'+d+' м')
+        text('part',ceil(task.limit-task.seconds)+' с　/　от 15 км/ч　·　'+(task.stage===1?'Правее на кольце':'Без остановки'))
+    }else if(shadowVan){
+        text('next',shadowVan.hint||'Езжай за фургоном')
+        text('part','10–42 м　/　Запись '+floor(shadowVan.record)+' из 12 с'+(shadowVan.lost>1?'　·　Потеря через '+ceil(8-shadowVan.lost)+' с':''))
+    }else if(chase){
+        text('where','Меридиан　/　Погоня')
+        text('next','Розыск　'+ceil(chase.remaining)+' с　·　Патруль '+round(dist(chase,walker))+' м')
+        text('part',chase.lock>.1?'Задержание　'+round(chase.lock/7*100)+'%':abs(auto.speed)<4?'Разгонись выше 15 км/ч':'Продолжай движение по городу')
+        show('pin',false)
+    }
+}
+function addGreenGate(g,q){
+    const road=metro.project(q)
+    g.rotation.y=atan2(road.dx,road.dz)
+    const neon=shine(0x5cf8b5)
+    for(const k of [-1,1]){
+        box(g,neon,k*5.2,2.38,0,.17,4.76,.17)
+        box(g,0x114541,k*5.2,.46,0,.55,.92,.46)
+    }
+    box(g,neon,0,4.69,0,10.48,.21,.21)
+    for(let k of [-1,1])label(g,'СТВОР  0'+(task.stage+1),0,4.25,.126*k,2.76,.665,'#073a36','#86ffe2',k===1?0:pi)
 }
 function startChase(){
     const car=serviceFleet[0]??=responseVehicle(0)
     boulevard.add(car.o)
     const start=closestLane({x:walker.x-23*sin(walker.yaw),z:walker.z+23*cos(walker.yaw)},p=>dist(p,walker)>13)
-    chase={car,x:start.x,z:start.z,trail:routeTo(start,walker).slice(1).map(q=>({x:q.x,z:q.z})),time:0,lock:0}
+    chase={car,x:start.x,z:start.z,trail:routeTo(start,walker).slice(1).map(q=>({x:q.x,z:q.z})),time:0,lock:0,remaining:novel.flags[23]?21:18}
     car.o.position.set(start.x,.023,start.z);car.o.rotation.y=-start.yaw
 }
 function clearChase(){
@@ -8172,20 +8068,661 @@ function pursuit(dt){
         if(f===1)h.trail.shift()
     }
     h.car.o.position.set(h.x,.023,h.z);siren(h.car,h.time)
-    h.lock=clip(h.lock+dt*(d<8?1:-1.6),0,6)
-    if(h.lock>=6){
-        const free=task.plot==='free'
-        stopPlot()
-        openMenu('retry','<small>Патруль · Задержание</small><h1>Погоня окончена</h1><p>Добыча возвращена в банк. Твои деньги и личная машина остались у тебя.</p>'+
-        (free?btn('backBranch','К банку','yellow'):btn('plotGo','Повторить погоню','yellow'))+btn('resume','В город'))
+    h.lock=clip(h.lock+dt*(d<8?1:-1.6),0,7)
+    if(h.lock>=7)return failTrial('Догнали','Погоня начнётся снова от банка. Повторять ограбление не нужно.')
+    if(abs(auto.speed)>=15/3.6&&d>8)h.remaining-=dt
+    if(h.remaining<=0)finishLeg()
+}
+
+let deskGame=null
+const printPanels={
+ 2:['Стол печатника','Совмести бирюзовый оттиск с красным. Сдвигай плёнку стрелками.'],
+ 7:['Машинный зал','Нужны уровни 3, 5 и 1. Выбери бак, затем второй бак. Вода течёт до упора.'],
+ 12:['Журнал таксопарка','Восстанови порядок событий. Выбирай карточки от самого раннего к последнему.'],
+ 16:['Две дорожки','Настрой частоту и сдвиг так, чтобы обе записи совпали.'],
+ 17:['Плёнка из архива','Собери разговор по смыслу. Выбери реплики в исходном порядке.'],
+ 21:['Ультрафиолет','Води светом по афише. Найди три знака и нажми на каждый под лучом.'],
+ 22:['Медная форма','Поверни четыре секции нажатием. В центре должно получиться одно кольцо.']
+}
+const transcripts={
+ 12:['22:40 · Ника передала лист водителю','Через 8 минут · такси проехало мост','22:51 · грузчики закрыли ворота','Без пяти одиннадцать · Глеб расписался'],
+ 17:['Лёш, видишь этих людей на рисунке?','Да, пап. Почему под ними пусто?','Тут соседи оставят подписи.','Тогда я первым распишусь за наш дом!']
+}
+function openDesk(n){
+    const offsets=[[.19,.67],[.52,.27],[.81,.61]]
+    deskGame={n,x:-3,y:2,water:[9,0,0],from:-1,picked:[],freq:5,phase:1,turn:[1,3,2,1],spots:offsets,found:[],lamp:[.5,.5]}
+    const [title,tip]=printPanels[n]
+    openMenu('clue','<div class="row"><small>0'+(chapterNo()+1)+'　/　'+currentLine()+'</small>'+btn('deskExit',icon('close'),'miniExit')+'</div><h2>'+title+'</h2><p>'+tip+'</p><div id="evidence"></div><div id="deskResult" aria-live="polite"></div>')
+    paintDesk()
+}
+function counterBtns(name,value,label){
+    return '<div class="adjust">'+btn(name+'M','−')+'<span>'+label+'　<b>'+value+'</b></span>'+btn(name+'P','+')+'</div>'
+}
+function paintDesk(hint=''){
+    const d=deskGame,n=d.n,holder=$('evidence')
+    let isDone=false,body=''
+    if(n===7){
+        body='<div class="pumps">'+d.water.map((v,i)=>btn('pour'+i,'<span style="height:'+(v/[9,5,4][i]*100)+'%"></span><b>'+v+' / '+[9,5,4][i]+'</b><small>Нужно '+[3,5,1][i]+'</small>',i===d.from?'selected':'')).join('')+'</div>'
+        isDone=d.water.join()==='3,5,1'
+    }else if(transcripts[n]){
+        body='<div class="fragments">'+(n===12?[2,0,3,1]:[3,1,0,2]).map(i=>btn('clip'+i,'<b>'+(d.picked.includes(i)?d.picked.indexOf(i)+1:'·')+'</b>'+transcripts[n][i],d.picked.includes(i)?'picked':'')).join('')+'</div>'
+        isDone=d.picked.length===4
+    }else if(n===22){
+        body='<div class="rotary">'+d.turn.map((r,i)=>btn('turn'+i,'<svg viewBox="0 0 100 100" style="transform:rotate('+90*([0,1,3,2][i]+r)+'deg)"><path d="M24 100A76 76 0 0 1 100 24M35 100A65 65 0 0 1 100 35M63 100A37 37 0 0 1 100 63M8 45V8H45M14 54V14H54"/><circle cx="65" cy="65" r="7"/></svg>')).join('')+'</div>'
+        isDone=d.turn.every(v=>v===0)
+    }else{
+        body='<canvas id="evidenceBoard" width="760" height="346"></canvas>'
+        if(n===2){
+            body+=counterBtns('regX',d.x,'Горизонталь')+counterBtns('regY',d.y,'Вертикаль')
+            isDone=!d.x&&!d.y
+        }else if(n===16){
+            body+=counterBtns('freq',d.freq,'Частота')+counterBtns('phase',d.phase,'Сдвиг')
+            isDone=d.freq===3&&d.phase===4
+        }else{hint='Проявлено '+d.found.length+' / 3';isDone=d.found.length===3}
+    }
+    holder.innerHTML=body
+    d.solved=isDone
+    $('deskResult').innerHTML=isDone?btn('deskWin','Готово　·　Дальше','yellow'):'<span>'+hint+'</span>'+btn('deskReset','Сначала')
+    if($('evidenceBoard')){
+        const canvas=$('evidenceBoard')
+        if(n===21){
+            const move=e=>{
+                const b=canvas.getBoundingClientRect()
+                d.lamp=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height]
+                evidenceArt(canvas,d)
+            }
+            canvas.onpointermove=move
+            canvas.onpointerdown=e=>{
+                move(e)
+                const id=d.spots.findIndex(([x,y])=>hypot((d.lamp[0]-x)*2.19,d.lamp[1]-y)<.117)
+                if(id>=0&&!d.found.includes(id)){d.found.push(id);tone(623);paintDesk()}
+            }
+        }
+        evidenceArt(canvas,d)
     }
 }
+function evidenceArt(canvas,d){
+    const g=canvas.getContext('2d')
+    g.fillStyle='#061d2c';g.fillRect(0,0,760,346)
+    g.lineWidth=1;g.strokeStyle='#39586974'
+    for(let i=0;i<760;i+=24){g.beginPath();g.moveTo(i,0);g.lineTo(i,346);g.moveTo(0,i);g.lineTo(760,i);g.stroke()}
+    if(d.n===21){
+        g.fillStyle='#33566b';g.fillRect(0,275,760,72)
+        for(let i=0;i<14;i++){
+            const h=93+floor(53*sin(i*1.72)+64*cos(i*3)+63)
+            g.fillStyle=i%2?'#224152':'#3e6170';g.fillRect(i*56,278-h,54,h)
+            for(let k=0;k<4;k++)for(let j=0;j<h-25;j+=22){
+                g.fillStyle=sin(k*12+i*4+j)>.6?'#ebaf68':'#0a1e2b'
+                g.fillRect(i*56+6+k*12,290-h+j,6,12)
+            }
+        }
+        const u=d.lamp[0]*760,v=d.lamp[1]*346
+        const glow=g.createRadialGradient(u,v,0,u,v,92)
+        glow.addColorStop(0,'#bf95ffcb');glow.addColorStop(1,'#8855ff00')
+        g.fillStyle=glow;g.fillRect(0,0,760,346)
+        d.spots.forEach(([x,y],i)=>{
+            const a=x*760,b=y*346,found=d.found.includes(i)
+            g.fillStyle=found?'#69ffb2':hypot(a-u,b-v)<90?'#fffbd9':'#90dfff4d'
+            g.font='900 43px Arial';g.fillText(['М','Е','Р'][i],a-16,b+15)
+        })
+        return
+    }
+    for(let k=0;k<2;k++){
+        g.save();g.globalCompositeOperation='lighter'
+        g.lineWidth=4;g.strokeStyle=g.fillStyle=k?'#37c4ab':'#e2535b'
+        if(d.n===16){
+            g.beginPath()
+            for(let i=0;i<760;i++){
+                const v=i/760*tau*(k?d.freq:3)+(k?d.phase:4)*pi/5
+                g.lineTo(i,173+sin(v)*83+cos(v*2)*36)
+            }
+            g.stroke()
+        }else{
+            g.translate(380+d.x*k*23,173+d.y*k*23)
+            for(let r of [109,94,52]){g.beginPath();g.arc(0,0,r,0,tau);g.stroke()}
+            for(let j=0;j<20;j++){g.fillRect(-2,98,4,8);g.rotate(pi/10)}
+            g.font='900 50px Arial';g.textAlign='center';g.fillText('V',0,17)
+            g.strokeRect(-266,-13,114,26);g.strokeRect(152,-13,114,26)
+        }
+        g.restore()
+    }
+}
+function deskAction(code){
+    const d=deskGame
+    if(!d)return false
+    if(code==='deskExit'){leaveStory();return true}
+    if(code==='deskWin'&&d.solved){deskGame=null;tone(762);nextBeat();return true}
+    if(code==='deskReset'){openDesk(d.n);return true}
+    const k=+code.at(-1),by=code.endsWith('P')?1:-1
+    let hint=''
+    if(/^reg[XY][MP]$/.test(code)){
+        const key=code[3].toLowerCase();d[key]=clip(d[key]+by,-5,5)
+    }else if(/^turn[0-3]$/.test(code))d.turn[k]=(d.turn[k]+1)%4
+    else if(/^clip[0-3]$/.test(code)){
+        if(k===d.picked.length)d.picked.push(k)
+        else if(!d.picked.includes(k)){hint='Этот фрагмент идёт позже.';tone(122)}
+    }else if(/^pour[0-2]$/.test(code)){
+        if(d.from===-1)d.from=k
+        else{
+            const m=min(d.water[d.from],[9,5,4][k]-d.water[k])
+            d.water[d.from]-=m;d.water[k]+=m;d.from=-1
+        }
+    }else if(code.startsWith('freq'))d.freq=clip(d.freq+by,1,7)
+    else if(code.startsWith('phase'))d.phase=clip(d.phase+by,0,9)
+    else return true
+    if(d.n===16)tone(120+20*d.freq+11*d.phase)
+    paintDesk(hint);return true
+}
+
+// Scenes playable from the campaign. Load only the set being visited.
+let field=null
+const playSets=new Map()
+const jobNotes={
+ 1:'Поймай в рамке оранжевый фургон, затем синее купе. Пробел — снять.',
+ 6:'Веди магнит над жёлтыми ящиками. Когда качание стихнет, нажми пробел.',
+ 9:'Наведи луч на мигающий сигнал и задержись на нём. Ищи людей на трёх крышах.',
+ 14:'Найди пассажира по описанию и подтверди выбор.',
+ 19:'Следи за репликами. Выбирай камеру с говорящим клавишами 1, 2 и 3.'
+}
+function playSet(n){
+    if(playSets.has(n))return playSets.get(n)
+    const s=scene(true),g=group(s),a={s,items:[]}
+    s.background=new T.Color(0x243b53)
+    s.fog=new T.Fog(0x426279,22,56)
+    s.userData.sun.castShadow=false;s.userData.sun.position.set(-5,8,7)
+    const steel=0x203341,amber=shine(0xffc15e),mint=shine(0x80e9c2)
+    if(n===6||n===9){
+        box(g,0x195478,0,-.55,0,66,.68,63)
+        for(let i=0;i<81;i++)box(g,i%2?0x286181:0x387899,sin(i*47)*14,-.192,-13+i*.36,.51+1.23*sin(i*31)**2,.022,.035)
+        if(n===6){
+            box(g,steel,0,-.106,0,14,.372,8)
+            for(let k of [-1,1]){
+                box(g,0xebb446,6.34*k,.19,0,.195,.16,8)
+                for(let z of [-3.48,3.48])box(g,0xffac2a,k*6.6,2.01,z,.154,4,.21)
+            }
+            for(let i=0;i<12;i++){
+                const x=(i%4-1.5)*2.83,z=(floor(i/4)-1)*2.42,o=group(s,x,.136,z)
+                const gold=i===2||i===8
+                box(o,gold?0xe7a735:[0x743c36,0x316680,0x3e564b][i%3],0,.56,0,2.43,1.14,1.81)
+                for(let q=0;q<7;q++)box(o,steel,-1+q*.339,.55,.909,.046,1.1,.02)
+                for(let q of [-1,1])box(o,steel,1.13*q,1.13,0,.081,.066,1.855)
+                const tag=label(o,gold?'АРХИВ':'ПОРТ  /  '+(31+i),0,1.142,0,1.57,.58,gold?'#ffcd56':'#213748',gold?'#422519':'#91b0c1')
+                tag.rotation.x=-pi/2;bake(o);a.items.push({o,x,z,gold})
+            }
+            a.magnet=group(s)
+            tube(a.magnet,steel,0,2,0,.032,4)
+            tube(a.magnet,0xff831e,0,0,0,.33,.32,.54,20)
+            tube(a.magnet,amber,0,-.134,0,.526,.075,.541,20)
+            a.mark=new T.Mesh(new T.RingGeometry(.56,.63,38),mint);s.add(a.mark);a.mark.rotation.x=-pi/2
+        }else{
+            for(let i=0;i<12;i++){
+                const x=(i%4-1.5)*3.76,z=(floor(i/4)-1)*3.55,h=.82+(i*7%5)*.24
+                box(g,0x384861,x,h*.5-.16,z,3.13,h,2.85)
+                box(g,i%3?0x50687a:0x3a6e93,x,h-.1,z,3.24,.146,2.94)
+                for(let j=0;j<4;j++)box(g,j%2?amber:steel,x+(j-1.5)*.611,h*.46,z+1.43,.34,.47,.031)
+                box(g,steel,x+.84,h+.3,z-.74,.72,.765,.751)
+                if([1,4,11].includes(i)){
+                    const beacon=ball(s,amber,x,h+.19,z,.175,.22,.175,2)
+                    if(i===11){
+                        for(let y=0;y<5;y++)tube(g,y%2?0xff653b:0xf9eed6,x+1,h+.65+.3*y,z-.8,.29,.3,.28)
+                        tube(g,amber,x+1,h+2.18,z-.8,.246,.41,.243)
+                    }
+                    const person=extra('rooftop'+i,i===1?8:i===4?7:9)
+                    person.o.position.set(x-.56,h-.04,z+.1);s.add(person.o)
+                    a.items.push({x,z,beacon,person})
+                }
+            }
+            a.search=new T.SpotLight(0xfff9cd,21,16,.174,.32,.41);s.add(a.search,a.search.target)
+            a.search.position.set(0,9,0)
+        }
+    }else{
+        const road=n===1,studio=n===19
+        box(g,road?0x2a3645:0x5c6366,0,-.14,0,66,.273,28)
+        for(let j=-12;j<=12;j++){
+            const x=j*2.7
+            box(g,road?0x4a4741:steel,x,2.8,-5,2.69,5.6,.33)
+            for(let l=0;l<3;l++)box(g,studio?0x135575:l===1||j%3===0?0xffbc7b:0x476988,x,1.06+l*1.73,-4.76,2.25,1.44,.034)
+            if(road){
+                box(g,0xf2dda3,x,.008,1.7,1.54,.013,.087)
+                box(g,0x778893,x,.116,-3.3,2.68,.22,2.65)
+            }
+        }
+        if(road){
+            for(let i=0;i<4;i++){
+                const car=courier.sedan(['Van','SUV','R34','GT'][i],[0xe77016,0xd4cdc1,0x134bd0,0x9f2451][i])
+                car.o.rotation.y=-pi/2;s.add(car.o)
+                if(i===0)for(let k of [-1,1])box(car.shell,0xcb2627,k*1.044,1.22,.11,.04,.183,3.84)
+                a.items.push(car)
+            }
+            label(g,'СМЕНА　•　ТИПОГРАФИЯ',0,3,-4.64,7.83,.83,'#163535','#ffeaab')
+        }else{
+            const ids=studio?[4,0,2]:[7,0,5,9]
+            if(studio){
+                box(g,steel,0,1.97,-3.892,14,4.46,.49)
+                label(g,'ГОРОД　/　ПРЯМОЙ ЭФИР',0,2.34,-3.61,6.34,.66,'#102233','#7cf2df')
+                for(let k of [-1,1])for(let i=0;i<8;i++)box(g,i%3?mint:amber,k*(3.52+i*.23),1.83,-3.6,.059,3.2-.84*sin(i),.08)
+            }else{
+                label(g,'ВОКЗАЛ　 /　 ПЛАТФОРМА 2',0,3.18,-4.655,7.14,.984)
+                box(g,0xfcd049,0,.009,1.2,25,.016,.148)
+            }
+            ids.forEach((id,j)=>{
+                const x=(j-(ids.length-1)*.5)*2.16
+                const man=extra('set'+n,id)
+                s.add(man.o);man.o.position.set(x,0,0);shadow(g,x,0,1.41,.84,.019)
+                if(!studio){
+                    const c=[0x235dd1,0xd44524,0xfaab28,0x204ad8][j]
+                    box(g,c,x+.52,.342,.13,.378,.66,.324)
+                    for(let k of [-1,1]){
+                        box(g,steel,x+.52+.1*k,.795,.13,.029,.28,.036)
+                        ball(g,ink,x+.52+.124*k,.051,.23,.055)
+                    }
+                    box(g,steel,x+.52,.929,.13,.246,.04,.047)
+                    if(j===3)box(man.b[6],0xffedb5,.024,-.077,.097,.153,.092,.012)
+                }else{
+                    box(g,steel,x,.56,.513,1.531,1.111,.516)
+                    box(g,mint,x,.985,.79,1.51,.031,.03)
+                    label(g,peoplePack.actors[id].name,x,.724,.792,1.115,.32,'#0e293e','#ffe9b8')
+                }
+                a.items.push({man,x,id})
+            })
+        }
+    }
+    bake(g);playSets.set(n,a);return a
+}
+const cues20=[[0,'Кто в этой студии видел оригинал?'],[1,'Я печатал его. Вот мой большой палец в углу.'],[2,'Смотрите, такой же отпечаток на договоре!'],[1,'И мой палец, и та же клякса. Двадцать лет спустя.'],[0,'Ника, назови адрес.'],[2,'Весь наш двор. Парковая, двадцать один.']]
+function openSet(n){
+    preload()
+    const f=field={n,set:playSet(n),fov:eye.fov,t:0,x:0,z:0,vx:0,vz:0,dx:0,dz:0,keys:new Set(),count:0,j:0,lock:0,pick:-1,until:0}
+    const dir=(id,icon)=>btn('dir'+id,icon)
+    const controls=n===19?['Соня','Глеб','Ника'].map((name,k)=>btn('cam'+k,(k+1)+'　'+name)).join(''):n===1?btn('useSet','Снять　 /　 Пробел','yellow'):dir('L','←')+(n===14?'':dir('U','↑')+dir('D','↓'))+dir('R','→')+(n===9?'':btn('useSet',n===6?'Магнит':'Выбрать','yellow'))
+    openMenu('field','<div class="fieldTop"><div><small>0'+(chapterNo()+1)+'　/　'+currentLine()+'</small><b id="fieldAim"></b></div>'+btn('setExit','Пауза')+'</div><div class="cameraMark" id="frameMark"></div><div class="fieldLow"><span id="fieldTip"></span><div>'+controls+'</div></div>')
+    if(n===6)f.set.items.forEach(q=>{q.o.visible=true;q.o.position.y=.136})
+    if(n===9)f.set.items.forEach(q=>{q.done=false;q.beacon.material=shine(0xffba39)})
+    if(n===9){f.x=novel.flags[8]?-2.5:2.5;f.z=novel.flags[8]?-1.9:1.9}
+    $('frameMark').hidden=n!==1&&n!==9
+    fieldFrame(0)
+}
+function closeSet(){
+    if(!field)return
+    eye.fov=field.fov;eye.updateProjectionMatrix();field=null
+}
+function fieldFail(txt){field.until=field.t+1.3;field.note=txt;tone(151,.11)}
+function setAction(code){
+    const f=field
+    if(!f)return false
+    if(code==='setExit'){leaveStory();return true}
+    if(code.startsWith('dir')){
+        const k=code.at(-1),d=(k==='L'||k==='U')?-1:1
+        if(f.n===14)f.j=(f.j+d+4)%4
+        else if(k==='L'||k==='R')f.x=clip(f.x+d*.56,-6.2,6.2)
+        else f.z=clip(f.z+d*.56,-4,4)
+        return true
+    }
+    if(f.n===19&&/^cam[012]$/.test(code)){
+        const j=f.pick=+code.at(-1)
+        if(j===cues20[f.count][0]){f.count++;f.lock=0;tone(521)}
+        else{f.lock=0;fieldFail('В кадре другой гость. Нужна другая камера.')}
+    }else if(code==='useSet'){
+        if(f.n===1){
+            if(abs(f.set.items[f.count*2].o.position.x)<2.13){tone(662);f.count++;f.flash=.12}
+            else fieldFail('Промах. Подожди следующий круг.')
+        }else if(f.n===6&&!f.lift){
+            const q=f.set.items.find(a=>a.gold&&a.o.visible&&hypot(a.x-f.mx,a.z-f.mz)<.83)
+            if(q){f.lift=q;f.liftTime=0;tone(284)}
+            else fieldFail('Совмести кольцо с центром жёлтого ящика')
+        }else if(f.n===14){
+            if(f.j===3)f.count=1
+            else fieldFail('Проверь одежду, цвет багажа и билет в руке.')
+        }
+    }
+    if(f.count>=({1:2,6:2,9:3,14:1,19:6})[f.n]){closeSet();nextBeat()}
+    return true
+}
+function fieldFrame(dt){
+    if(!field||document.hidden)return
+    const f=field,{n,set}=f,t=f.t+=dt,{s,items}=set
+    const key=(a,b)=>+(f.keys.has(a)||f.keys.has(b))
+    const dx=key('KeyD','ArrowRight')-key('KeyA','ArrowLeft'),dz=key('KeyS','ArrowDown')-key('KeyW','ArrowUp')
+    let aim='',tip=jobNotes[n],lens=48
+    if(n===1){
+        items.forEach((q,i)=>{
+            q.o.position.set((t*4.86+22+i*12)%48-24,.038,0)
+            for(const w of q.wheels)w.rim.rotation.x+=dt*4.86/w.r
+        })
+        eye.position.set(0,2.36,9.3);eye.lookAt(0,.94,0);lens=31
+        aim=(f.count?'02 / 02　Синее купе':'01 / 02　Оранжевый фургон')
+        $('frameMark').classList.toggle('caught',abs(items[f.count*2].o.position.x)<2.13)
+        f.flash=max(0,(f.flash||0)-dt)
+        $('frameMark').style.background=f.flash?'#fff9':''
+    }else if(n===6||n===9){
+        const mag=n===6
+        if(!f.lift){
+            const g=1-exp(-dt*7)
+            f.vx=mix(f.vx,dx*4,g);f.vz=mix(f.vz,dz*4,g)
+            f.x=clip(f.x+f.vx*dt,-6.3,6.3);f.z=clip(f.z+f.vz*dt,-4.4,4.4)
+        }
+        if(mag){
+            const sub=max(1,ceil(dt*60)),step=dt/sub
+            for(let i=0;i<sub;i++)for(const c of ['x','z']){
+                const name='d'+c,u='m'+c;f[u]??=0
+                f[name]+=(42*(f[c]-f[u])-6.7*f[name])*step
+                f[u]+=f[name]*step
+            }
+            if(f.lift){
+                const q=f.lift
+                f.liftTime+=dt
+                q.o.position.y=.136+f.liftTime*1.96
+                f.mx=q.x;f.mz=q.z
+                if(f.liftTime>1.05){
+                    q.o.visible=false;f.lift=null;f.count++;tone(716)
+                    if(f.count===2){closeSet();nextBeat();return}
+                }
+            }
+            set.magnet.position.set(f.mx,f.lift?f.lift.o.position.y+1.37:2.33,f.mz)
+            set.mark.position.set(f.mx,1.312,f.mz)
+            eye.position.set(0,14,7.41);eye.lookAt(0,.97,0);lens=51
+            aim='Ящики　'+f.count+' / 2　·　'+(f.lift?'Подъём':'WASD')
+        }else{
+            eye.position.set(f.x,10,f.z+2.7);eye.lookAt(f.x,1.3,f.z);lens=55
+            set.search.position.set(f.x,9,f.z);set.search.target.position.set(f.x,1,f.z)
+            let active=false
+            for(const q of items){
+                q.beacon.scale.setScalar(q.done?.78:1.04+.39*sin(t*8))
+                perform(q.person,t,q.done?'idle':'wave')
+                if(!q.done&&hypot(q.x-f.x,q.z-f.z)<.92){
+                    active=true;f.lock+=dt
+                    if(f.lock>=1.12){q.done=true;q.beacon.material=shine(0x67fac7);f.count++;tone(711);f.lock=0}
+                }
+            }
+            if(!active)f.lock=0
+            if(f.count===3){closeSet();nextBeat();return}
+            const a=items.filter(q=>!q.done).sort((a,b)=>dist(f,a)-dist(f,b))[0]
+            aim='Спасено '+f.count+' / 3　·　'+(active?'Сигнал '+floor(f.lock/1.12*100)+'%':'WASD　'+(abs(a.x-f.x)>.8?a.x>f.x?'→':'←':'')+(a.z>f.z?'↓':'↑'))
+            $('frameMark').classList.toggle('caught',active)
+        }
+    }else{
+        const tv=n===19
+        let cx=0
+        if(tv){
+            const [speaker,line]=cues20[f.count]
+            f.lock+=dt
+            const span=novel.flags[18]?6.5:8.5
+            if(f.lock>span){f.count=max(0,f.count-1);f.lock=0;fieldFail('Эфир прервался. Вернулись на одну реплику.')}
+            aim='В эфире　'+f.count+' / 6　·　'+ceil(span-f.lock)+' с'
+            tip=peoplePack.actors[items[speaker].id].name+'　«'+line+'»'
+            const focus=f.pick<0?0:items[f.pick].x
+            cx=f.cx=mix(f.cx||0,focus,1-exp(-dt*10))
+            eye.position.set(cx*.77,1.59,f.pick<0?7:3.74);eye.lookAt(cx,1.21,0);lens=35
+        }else{
+            cx=f.cx=mix(f.cx??items[f.j].x,items[f.j].x,1-exp(-dt*9))
+            aim='Платформа 2　/　Пассажир '+(f.j+1)+' из 4'
+            tip='Тёмный костюм, синий чемодан'+(novel.flags[13]?' и билет в руке.':'. Билет в руке.')+'　← → выбрать'
+            eye.position.set(cx,1.4,4.37);eye.lookAt(cx,.954,0);lens=36
+        }
+        for(const [j,{man}] of items.entries()){
+            const on=tv&&j===cues20[f.count][0]
+            const pose=on?'explain':!tv&&j===3?'read':'idle'
+            man.o.rotation.y=.076*sin(t+j)+(tv&&!on?.28*Math.sign(items[cues20[f.count][0]].x-man.o.position.x):0)
+            perform(man,t+j,pose,on,.055*sin(t*2+j),0,0,on?.36:.08)
+            handTalk(man,t+j,on);softenGesture(man,t+j)
+        }
+    }
+    eye.fov=lens;eye.updateProjectionMatrix();useWorld(s)
+    text('fieldAim',aim);text('fieldTip',t<f.until?f.note:tip)
+}
+
+// Both branches are public interiors. The final mission is the only armed visit.
+const takings=account.vaults??={bank0:0,bank1:0,wins:0}
+const lobbies={}
+let arena,raid=null,chase=null
+function finaleAvailable(id){
+    return id==='bank0'&&novel.phase===24&&storyActive&&footMission()===spot(id)&&!task&&!driving
+}
+function branchOffice(id,story=false){
+    if(mode!=='street'||driving||task||raid||!spot(id)?.bank||dist(spot(id),walker)>6)return
+    if(story&&!finaleAvailable(id))return
+    clearResponder();clearControls()
+    arena=lobbies[id]??=buildVault(id)
+    raid={id,story,keys:new Set(),old:eye.fov,x:0,z:6.8,yaw:0,pitch:.014,aimX:0,aimY:0,t:0,step:0,bob:0,
+          recoil:0,door:0,left:82,grab:false,hits:new Set(),cool:0,info:0,zoom:false,ready:false,ammo:6}
+    openMenu('arcade','<header class="bankHead"><small>'+(story?'05　/　Ограбление · Меридиан':spot(id).name)+'</small><strong id="bankObjective"></strong></header>'+
+        '<div class="bankBtns"><b id="bankTime"></b>'+btn('raidExit',story?'Отложить　Esc':'На улицу　Esc')+'</div>'+
+        '<div id="sight"></div><div class="bankTips"><strong id="bankTip"></strong><p>WASD　идти　·　Shift　бег　·　← →　поворот　·　E　действие'+(story?'　·　ПКМ　прицел　·　ЛКМ　выстрел':'')+'</p></div>')
+    const panel=$('modal')
+    panel.oncontextmenu=e=>e.preventDefault()
+    panel.onpointermove=aimBank
+    panel.onpointerdown=e=>{
+        if(!raid||e.target.closest('button'))return
+        aimBank(e)
+        if(e.button===2){raid.zoom=true;panel.setPointerCapture(e.pointerId)}
+        if(e.button===0)blast()
+    }
+    panel.onlostpointercapture=panel.onpointerup=()=>{if(raid)raid.zoom=false}
+    vaultFrame(0)
+}
+function aimBank(e){
+    const r=raid
+    if(!r)return
+    r.aimX=e.clientX/innerWidth*2-1;r.aimY=1-e.clientY/innerHeight*2
+    if(e.buttons===2||!r.ready&&e.buttons===1){
+        r.yaw+=e.movementX*.004;r.pitch=clip(r.pitch-e.movementY*.003,-.57,.66)
+    }
+}
+function buildVault(id){
+    const s=scene(true),g=group(s),orb=id==='bank1'
+    const ink=orb?0x372443:0x102936,brass=0xc39a5d,steel=0x516374,wood=0x70412e
+    const light=shine(0xffedb5),lit=shine(0x71ffe4),red=shine(0xff673a),tile=0xd4cbbc
+    s.userData.sun.castShadow=false
+    s.userData.sun.position.set(1,8,7)
+    s.add(new T.HemisphereLight(0xbde9ff,0x59679c,.63))
+    box(g,ink,0,-.074,-1.5,16,.14,21)
+    for(let i=-6;i<6;i++)for(let j=-9;j<7;j++){
+        const x=(i+.5)*1.333,z=(j+.5)*1.333
+        box(g,abs(x)<1.9?ink:(i+j)%2?tile:0xbcb8b2,x,0,z,1.321,.022,1.321)
+    }
+    box(g,ink,0,6.26,-1.5,16,.32,21)
+    for(const k of [-1,1]){
+        box(g,ink,k*8,3,-1.5,.18,6,21)
+        box(g,wood,k*4.74,2.95,-7,6.4,6.1,.38)
+        box(g,brass,k*1.52,2.07,-6.8,.12,4.14,.36)
+        box(g,brass,k*1.19,.018,-1.5,.04,.012,21)
+        for(let i=0;i<8;i++){
+            const z=8-i*2.08
+            box(g,wood,k*7.9,1.18,z,.12,2.3,1.96)
+            box(g,0x25445c,k*7.88,3.8,z,.18,2.76,1.76)
+            box(g,light,k*7.77,3.8,z,.12,2.53,.1)
+            box(g,brass,k*7.74,2.38,z,.15,.1,2.1)
+            box(g,0x344656,k*4.7,6.07,z,6.25,.25,1.78)
+            box(g,light,k*4.7,5.92,z,5.8,.058,.081)
+        }
+        for(const z of [-4,1.7,6.8]){
+            tube(g,ink,k*6.86,3,z,.435,6,.45,24)
+            for(const y of [.15,.37,5.56,5.84])tube(g,brass,k*6.86,y,z,.506,.139,.506,24)
+            for(let j=0;j<14;j++)tube(g,brass,k*6.86+.44*cos(j*tau/14),2.95,z+.44*sin(j*tau/14),.019,5.09)
+        }
+        const desk=group(g,k*4.86,0,1.04,-k*pi/2)
+        box(desk,wood,0,.54,0,5.42,1.08,1.18)
+        for(let i=-17;i<=17;i++)box(desk,brass,i*.148,.55,.6,.018,.88,.038)
+        box(desk,ink,0,1.1,0,5.59,.104,1.34)
+        for(let j of [-1.52,0,1.52]){
+            box(desk,steel,j,1.198,.15,.32,.153,.12)
+            box(desk,ink,j,1.374,.15,.55,.3,.071)
+            box(desk,lit,j,1.323,.193,.072,.022,.021)
+        }
+        const seat=group(g,k*4.53,0,5.65,pi)
+        box(seat,wood,0,.21,0,3.28,.36,.78)
+        for(let j of [-1,0,1]){
+            box(seat,ink,j*1.08,.46,0,1.04,.165,.8)
+            box(seat,ink,j*1.08,.79,-.36,1.04,.76,.14)
+        }
+        for(let j=0;j<8;j++)box(g,brass,k*(1.9+j*.77),2.94,-6.77,.035,5.89,.1)
+        for(let j=0;j<6;j++)for(let i=0;i<5;i++){
+            const x=k*(2.34+j*.969),y=.46+i*1.073
+            box(g,steel,x,y,-11.8,.935,1.04,.43)
+            box(g,brass,x,y,-11.552,.27,.11,.08)
+        }
+    }
+    box(g,ink,0,5.04,-7,4.4,2.24,.42)
+    box(g,ink,0,3,-12,16,6.08,.3)
+    box(g,ink,0,3,9,16,6.08,.18)
+    for(let k of [-1,1]){
+        box(g,0x59748b,k*.83,1.68,8.85,1.61,3.36,.1)
+        box(g,brass,k*.22,1.19,8.72,.068,.8,.108)
+    }
+    label(g,'В Ы Х О Д',0,3.78,8.72,2.32,.56,'#0c5042','#baffdf',pi)
+    label(g,orb?'О Р Б И Т А':'М Е Р И Д И А Н',0,5.19,-6.71,5.84,.83,'#132431','#ffe6ab')
+    for(let z of [4,-2]){
+        for(let j=0;j<3;j++){
+            const r=1.48-.42*j
+            tube(g,j===1?light:brass,0,5.82-j*.17,z,r,.16,r,48)
+        }
+    }
+    box(g,ink,0,.52,-10,1.76,1.04,1.16)
+    box(g,brass,0,1.055,-10,1.84,.052,1.21)
+    box(g,lit,0,1.12,-10,.99,.081,.51)
+    label(g,'V    /    ОРИГИНАЛ',0,2.7,-11.78,3.3,.52,'#172a39','#ffe2ad')
+    bake(g)
+    const plate=group(s,0,1.53,-10)
+    box(plate,0xfb9759,0,0,0,.77,.53,.04)
+    label(plate,'V',0,0,.024,.52,.39,'#9b4626','#ffdeb1')
+    const gate=group(s,0,0,-6.47),wheel=group(gate,0,2,0)
+    box(gate,0x14222a,0,2,-.25,3,4,.34)
+    for(const [r,c,z] of [[2.03,brass,.01],[1.92,ink,.12],[1.77,steel,.23],[1.5,ink,.32],[.58,brass,.39],[.45,ink,.45]])tube(wheel,c,0,0,z,r,.12,r,64,pi/2)
+    for(let i=0;i<16;i++){
+        const a=i*tau/16
+        tube(wheel,brass,1.633*sin(a),1.633*cos(a),.313,.061,.17,.061,12,pi/2)
+        if(i%2===0)box(wheel,steel,.94*cos(a),.94*sin(a),.43,1.09,.135,.12,0,0,a)
+    }
+    bake(wheel)
+    const locks=[]
+    for(const x of [-5.62,-3.16,3.16,5.62]){
+        const pivot=group(s,x,abs(x)>4?3.44:2.08,-6.5)
+        for(const [r,c,z] of [[.83,brass,0],[.75,ink,.09],[.616,steel,.187],[.54,ink,.246]])tube(pivot,c,0,0,z,r,.118,r,40,pi/2)
+        const core=group(pivot,0,0,.363)
+        tube(core,red,0,0,0,.433,.12,.433,32,pi/2)
+        tube(core,light,0,0,.07,.224,.082,.224,24,pi/2)
+        for(let i=0;i<4;i++)box(core,red,.621*sin(i*pi/2),.621*cos(i*pi/2),.03,.099,.098,.056)
+        const done=tube(pivot,lit,0,0,.356,.448,.138,.448,32,pi/2)
+        locks.push({pivot,core,done})
+    }
+    const gun=group(s),c=0x0fa1bb
+    box(gun,c,0,-.06,.02,.205,.211,.71)
+    box(gun,0xfa7637,0,-.19,.24,.14,.354,.17)
+    for(let k of [-1,1]){
+        tube(gun,0x83e5ed,.102*k,.016,-.051,.066,.519,.066,14,pi/2)
+        tube(gun,brass,.102*k,.016,.205,.049,.041,.049,14,pi/2)
+    }
+    tube(gun,0xff6823,0,.068,-.312,.133,.28,.126,20,pi/2)
+    tube(gun,ink,0,.068,.066,.095,.479,.095,20,pi/2)
+    for(let j=0;j<4;j++)box(gun,lit,0,.159,.18-j*.051,.082,.011,.024)
+    bake(gun)
+    const ray=tube(s,light,0,0,0,.013,1,.013)
+    const teller=extra('lobby',orb?5:6)
+    s.add(teller.o);teller.o.position.set(-5.83,.022,1.16);teller.o.rotation.y=1.43
+    const alarm=new T.PointLight(0xff3720,0,11)
+    alarm.position.set(0,4.2,-4);s.add(alarm)
+    return {s,plate,teller,gate,wheel,gun,ray,locks,alarm}
+}
+function bankUse(){
+    const r=raid
+    if(!r)return
+    if(!r.story){
+        if(r.z>6&&abs(r.x)<2.1)return endRaid(false,true)
+        r.info=6;return
+    }
+    if(!finaleAvailable(r.id))return endRaid(false,true)
+    if(!r.ready&&r.z<3.8){r.ready=true;tone(177);return}
+    if(r.door>=1&&r.z< -8&&abs(r.x)<1.86&&!r.grab){
+        r.grab=true;r.yaw=pi;r.pitch=0;r.aimX=r.aimY=0;tone(825)
+    }else if(r.grab&&r.z>6&&abs(r.x)<2.1)endRaid(true)
+}
+function blast(){
+    const r=raid
+    if(!r?.ready||r.cool>0||r.hits.size===4||!finaleAvailable(r.id))return
+    r.recoil=1;r.ammo--;r.cool=r.ammo?.235:1.28
+    tone(112,.08,.105,'triangle');tone(62,.12,.064,'sawtooth')
+    const hit=v3(r.aimX,r.aimY,.5).unproject(eye).sub(eye.position).normalize()
+    const ray=new T.Ray(eye.position.clone(),hit)
+    let target=ray.at(12,v3())
+    for(const [j,l] of arena.locks.entries()){
+        const center=l.core.getWorldPosition(v3())
+        const d=(center.z-r.z)/hit.z
+        if(!r.hits.has(j)&&hit.z<-.01&&r.z> -5.69&&d>0&&ray.at(d,v3()).distanceTo(center)<.57){
+            r.hits.add(j);target=center;tone(585+66*r.hits.size,.15,.077,'sine',.056)
+            break
+        }
+    }
+    const from=arena.gun.localToWorld(v3(0,.068,-.43))
+    arena.ray.position.copy(from).lerp(target,.5)
+    arena.ray.scale.y=target.distanceTo(from)
+    arena.ray.quaternion.setFromUnitVectors(v3(0,1,0),target.sub(from).normalize())
+}
+function endRaid(won=false,exit=false){
+    const r=raid
+    if(!r)return
+    const panel=$('modal')
+    panel.onpointermove=panel.onpointerdown=panel.onlostpointercapture=panel.onpointerup=panel.oncontextmenu=null
+    raid=null;eye.fov=r.old;eye.updateProjectionMatrix();clearControls()
+    if(won&&r.grab&&finaleAvailable(r.id)){closeMenu();return nextBeat()}
+    if(!r.story)return closeMenu()
+    if(exit)return leaveStory()
+    failTrial('Зал закрыт','Сигнализация сработала раньше, чем ты вышел на улицу. Возвращайся к началу ограбления.')
+}
+function vaultFrame(dt){
+    const r=raid
+    if(!r||document.hidden)return
+    const {s,plate,teller,gate,wheel,gun,ray,locks,alarm}=arena
+    const key=k=>+r.keys.has(k)
+    const active=r.ready&&!r.grab,free=!r.story
+    r.t+=dt;r.cool=max(0,r.cool-dt);r.info-=dt;r.recoil=max(0,r.recoil-6.8*dt)
+    if(r.cool===0&&!r.ammo){r.ammo=6;tone(374)}
+    if(r.ready&&(r.left-=dt)<=0)return endRaid()
+    r.yaw+=(key('ArrowRight')-key('ArrowLeft'))*dt*1.86
+    r.pitch=clip(r.pitch+dt*(key('ArrowUp')-key('ArrowDown')),-.62,.66)
+    const z=key('KeyW')-key('KeyS'),x=key('KeyD')-key('KeyA')
+    const speed=(key('ShiftLeft')?6.6:4.08)*dt/max(1,hypot(x,z))
+    const valid=(x,z)=>abs(x)<6.31&&z<8.19&&z> -8.97&&
+        !(abs(x)>3.76&&z> -2.13&&z<4.2)&&!(abs(x)>2.48&&abs(z-5.65)<.81)&&
+        (z> -5.51||r.door>=1&&abs(x)<1.14)
+    const dx=(z*sin(r.yaw)+x*cos(r.yaw))*speed,dz=(-z*cos(r.yaw)+x*sin(r.yaw))*speed
+    if(valid(r.x+dx,r.z))r.x+=dx
+    if(valid(r.x,r.z+dz))r.z+=dz
+    r.bob+=hypot(dx,dz)*2.12
+    eye.position.set(r.x,1.63+.024*sin(r.bob*2),r.z)
+    eye.rotation.set(r.pitch+r.recoil*.015,-r.yaw,.006*cos(r.bob),'YXZ')
+    eye.fov=mix(eye.fov,r.zoom?43:67,1-exp(-dt*13));eye.updateProjectionMatrix();eye.updateMatrixWorld(true)
+    if(r.hits.size===4)r.door=min(1,r.door+dt*.49)
+    gate.position.x=4.1*blendCut((r.door-.23)/.77)
+    wheel.rotation.z=-pi*blendCut(r.door*1.78)
+    plate.visible=!r.grab&&!free;plate.rotation.y=r.t*1.54
+    for(const [i,l] of locks.entries()){
+        l.core.visible=active&&!r.hits.has(i);l.done.visible=r.hits.has(i)
+        l.core.rotation.z=(i%2?-1:1)*r.t*2
+        l.pivot.position.y=(i===1||i===2?2.08:3.46)+(l.core.visible?.49*sin(1.76*r.t+i*2):0)
+    }
+    alarm.intensity=r.ready?14+12*sin(r.t*9):0
+    perform(teller,r.t,r.ready?'read':'idle',r.info>0,0,0,r.ready?.37:0,r.info>0?.57:0)
+    teller.o.position.y=.022-(r.ready?.44:0)
+    gun.visible=active&&r.hits.size<4
+    ray.visible=r.recoil>.33
+    if(gun.visible){
+        gun.scale.setScalar(.29)
+        gun.position.set(.128+.005*sin(r.bob),-.125+.006*sin(2*r.bob)-(!r.ammo?.088:0),-.31+r.recoil*.049).applyQuaternion(eye.quaternion).add(eye.position)
+        gun.quaternion.copy(eye.quaternion);gun.rotateY(.174-r.aimX*.51);gun.rotateX(.084+r.aimY*.39+r.recoil*.18)
+    }
+    show('sight',gun.visible)
+    $('sight').style.left=((1+r.aimX)*50)+'%';$('sight').style.top=((1-r.aimY)*50)+'%'
+    text('bankTime',r.ready?ceil(r.left)+' с':'')
+    const exit=r.z>6&&abs(r.x)<2.1
+    text('bankObjective',free?'Операционный зал':!r.ready?'Пройди в центр зала':r.grab?'Вернись к выходу':r.hits.size<4?'Светящиеся диски　'+r.hits.size+' / 4':r.door<1?'Дверь открывается…':'Забери пятую пластину')
+    text('bankTip',free?r.info>0?r.x< -2.2&&abs(r.z-1)<3?'Сотрудник　·　Выставка гравюр закрыта. Зайдите утром.':'Подойди к стойке слева от входа':exit?'E　Выйти на улицу':'E　Спросить о выставке':
+        !r.ready?r.z<3.8?'E　Начать ограбление':'Двигайся вперёд　W':r.grab?exit?'E　Выбежать к машине':'Беги к зелёной табличке «Выход»':
+        r.hits.size<4?!r.ammo?'Перезарядка…':'Аква-5　·　Свинцовые шарики　'+r.ammo+' / 6　·　Целься в оранжевые огни':r.z< -8?'E　Забрать оригинал':'Пройди через круглую дверь')
+    useWorld(s)
+}
 function bankCommand(code){
-    if(code==='raidStart')startRaid()
-    else if(code==='raidExit'&&raid)endRaid(false,true)
-    else if(raid&&(code==='gun0'||code==='gun1'))switchGun(+code.at(-1))
-    else if(code==='backBranch'&&overlay==='retry'){enterStreet(bankVisit.id,true);branchOffice(bankVisit.id)}
-    else return false
+    if(overlay!=='arcade')return false
+    if(code==='raidExit')endRaid(false,true)
     return true
 }
 
@@ -8206,7 +8743,7 @@ function phoneHome(){
         if(inStudio())all+=app('studio','cam','Студия','#e5adff')
         if(novel.since)all+=app('myPress','novel','Мой цех','#b3dc89')
     }else{
-        if(models[auto.id]&&!chase)all+=app('route247','trade',auto.detour?'К заданию':'24/7 · Ремонт','#84daba')
+        if(models[auto.id]&&!task?.plot)all+=app('route247','trade',auto.detour?'К заданию':'24/7 · Ремонт','#84daba')
         if(models[auto.id]&&account.repairKits&&carHP()<100)all+=app('useKit','key','Починить × '+account.repairKits,'#ffb875')
         all+=app('resetCar','car','На дорогу','#a2d0ff')+(task?app('cancelTask','close','Отменить','#ffb89b'):app('exitCar','key','Выйти','#efdc82'))
         if(!task||task.id===3)all+=app('taxi','taxi','Таксист','#efdc82')
@@ -14054,7 +14591,7 @@ function releaseStick(){
     stickId=-1;stickX=stickZ=0;$('stick').style.transform=''
 }
 function clearControls(){
-    held.clear();touchKeys.clear();drag=null;releaseStick()
+    field?.keys.clear();raid?.keys.clear();held.clear();touchKeys.clear();drag=null;releaseStick()
     for(let b of document.querySelectorAll('.pressed'))b.classList.remove('pressed')
 }
 function resetLook(){Object.assign(look,{yaw:0,pitch:0,radius:14})}
@@ -14252,13 +14789,30 @@ function controls(){
         if(k==='Space'||k.startsWith('Arrow'))e.preventDefault()
         if(e.repeat)return
         wake()
-        if(overlay==='talk'&&/^Digit[12]$/.test(k)){answer(+k.at(-1)-1);return}
-        if(film&&['Enter','Space','KeyE'].includes(k)){e.preventDefault();advanceFilm();return}
-        if(raid){
-            if(k.startsWith('Arrow'))raid.keys.add(k)
+        const interact=['Enter','Space','KeyE'].includes(k)
+        if(interact&&(conversation||film||raid||field||deskGame))e.preventDefault()
+        if(conversation){
+            if(/^Digit[12]$/.test(k))advanceExchange(+k.at(-1)-1)
+            else if(interact)advanceExchange()
+        }else if(film&&interact)advanceFilm()
+        else if(raid){
+            raid.keys.add(k)
             if(k==='Space')blast()
-            if(k==='Digit1'||k==='Digit2')switchGun(+k.at(-1)-1)
+            if(k==='KeyE'||k==='Enter')bankUse()
+        }else if(field){
+            field.keys.add(k)
+            if(interact)setAction('useSet')
+            else if(/^Digit[1-3]$/.test(k))setAction('cam'+(+k.at(-1)-1))
+            else if(field.n===14){
+                if(k==='KeyA'||k==='ArrowLeft')setAction('dirL')
+                if(k==='KeyD'||k==='ArrowRight')setAction('dirR')
+            }
+        }else if(deskGame){
+            const code={ArrowLeft:'regXM',ArrowRight:'regXP',ArrowDown:'regYP',ArrowUp:'regYM'}[k]
+            if(deskGame.n===2&&code)deskAction(code)
+            if(interact&&deskGame.solved)deskAction('deskWin')
         }
+        if(interact&&e.defaultPrevented&&k!=='Space')return
         if(k==='KeyI'){inventoryToggle();return}
         if(k==='KeyJ'&&!overlay&&['home','street'].includes(mode)){pageMenu();return}
         if(k==='KeyL'&&overlay==='phone'){closeMenu();return}
@@ -14281,7 +14835,7 @@ function controls(){
         const f={KeyH:'horn',KeyB:'assistBtn',KeyT:'fast',KeyV:'wipe'}
         if(f[k])feature(f[k])
     })
-    addEventListener('keyup',e=>{held.delete(keys[e.code]);raid?.keys.delete(e.code)})
+    addEventListener('keyup',e=>{held.delete(keys[e.code]);raid?.keys.delete(e.code);field?.keys.delete(e.code)})
     $('modal').onclick=e=>{
         const cmd=e.target.closest('button')?.dataset.cmd
         if(cmd)commands(cmd)
@@ -14351,7 +14905,7 @@ function tick(t){
     if(overlay==='live'&&!document.hidden)tickStream(dt)
     if(!overlay&&mode==='street')courier.street(dt,walker)
     if(!overlay&&mode==='street'){
-        if(chase)pursuit(dt)
+        if(task?.plot)streetStoryTick(dt)
         if(requestCar)responderStep(dt)
         show('callPin',!!requestCar)
         if(requestCar){
@@ -14359,7 +14913,9 @@ function tick(t){
             text('callPin',requestCar.name+' · '+(requestCar.arrived?(d<7?'Поговорить · E':'На месте · '+round(d)+' м'):'Едут · '+round(d)+' м'))
         }
     }
-    if(film)movieFrame(dt)
+    if(conversation)animateExchange(dt)
+    else if(field)fieldFrame(dt)
+    else if(film)movieFrame(dt)
     else if(overlay==='arcade')vaultFrame(dt)
     else if(overlay==='passenger')passengerFrame(dt)
     else if(overlay==='incident')incidentFrame(dt)
