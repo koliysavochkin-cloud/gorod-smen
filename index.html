@@ -576,8 +576,34 @@ body.foot #help{left:var(--left);transform:none}
  #shade.career .milestones{gap:3px}
  #shade.career #modal button{min-height:31px}
 }
+#shade.estate #modal .options,#shade.trade #modal .options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+#shade:is(.estate,.trade) #modal .options button{padding:7px 4px;min-width:0;font-size:13px;border-radius:10px}
+#shade.map #modal{width:min(1120px,96vw,172vh)}
+#shade.map .overview{grid-template-columns:49fr 51fr}
+#mapTabs{display:flex;gap:3px;padding:4px;background:#071e2a;border-radius:12px}
+#mapTabs button{flex:1;background:transparent;border:0;border-radius:8px;font-size:13px;min-height:35px;padding:4px 5px}
+#mapTabs button.chosen{color:#082230;background:#ffc55b}
+#shade.map .listing{min-width:0;gap:11px}
+#shade.map #destList{position:relative;max-height:min(28vh,221px);overflow:auto;scrollbar-width:thin;padding-right:2px}
+#destList em{font-size:12px;font-style:normal;width:21px;height:21px;border-radius:50%;background:var(--pin);color:#082230;display:grid;place-items:center;flex:none}
+#shade.map #destList .location{justify-content:flex-start;gap:7px;font-size:14px;min-height:39px;padding:6px 9px;border-radius:10px;text-align:left}
+#shade.map #bigMap{cursor:pointer}
+#shade.map .atlasTitle,#shade.map .north{pointer-events:none}
+#shade.map .listing .record{display:block;color:#9be5cf;font-size:13px}
+#shade.estate #modal{overflow-y:auto;max-height:94vh}
+@media(max-height:560px),(max-width:855px){
+ #shade.map #destList .location,#mapTabs button{font-size:11px;padding:3px;min-height:28px}
+ #shade.map .listing{gap:5px}
+ #shade.map #destList{max-height:27vh}
+ #shade.map .listing .passport{display:none}
+}
+#shade.incident{align-items:end;justify-items:center;backdrop-filter:none;padding-bottom:3vh;background:linear-gradient(transparent 46%,#071927ac 95%)}
+#shade.incident #modal{width:min(580px,94vw);padding:15px 20px;gap:8px;background:#0d2435ef;border:1px solid #ffffff3b}
+#shade.incident h2{font-size:clamp(16px,2.4vw,23px)}
+#shade.incident button{min-width:0;padding:6px;min-height:36px}
+@media(max-height:520px){#shade.incident #modal{padding:7px;gap:3px}#shade.incident button{min-height:24px;padding:2px;font-size:12px}#shade.incident small{display:none}}
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=12" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=13" as="script">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -650,14 +676,14 @@ const cityAssets=Object.create(null)
  function run(file){
    return new Promise((ok,no)=>{
      const script=document.createElement('script')
-     script.src='assets/'+file+'?v=12'
+     script.src='assets/'+file+'?v=13'
      script.onload=ok
      script.onerror=no
      document.body.appendChild(script)
    })
  }
  async function asset(key){
-   const response=await fetch('assets/'+key+'.bin?v=12')
+   const response=await fetch('assets/'+key+'.bin?v=13')
    if(!response.ok)throw Error(key)
    const buf=await response.arrayBuffer()
    if(buf.byteLength!==sizes[key])throw Error('Размер файла '+key)
