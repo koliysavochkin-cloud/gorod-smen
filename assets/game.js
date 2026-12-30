@@ -4111,7 +4111,9 @@ function autoStep(dt){
     if(halt){
         const hard=pressed('emergency')
         const brakeForce=hard?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)
-        const deceleration=brakeForce*(passenger?(hard?1.26:1.4):1)
+        // Extra braking from 1 to 10 m/s. Keep parking, reverse and work vehicles unchanged.
+        const assist=passenger?1+.35*clip((v-1)/9,0,1):1
+        const deceleration=brakeForce*(passenger?(hard?1.26:1.4):1)*assist
         speed=sign(v)*max(0,abs(v)-dt*deceleration)
         if(passenger&&v>0&&speed===0&&braking)auto.reversePause=.36
         auto.acc=0
