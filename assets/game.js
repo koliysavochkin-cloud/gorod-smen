@@ -254,11 +254,9 @@ function streetTree(p,x,z,size=1,autumn=false){
 }
 function avenueLamp(p,x,z,a){
     streetAnchor(p,'lamp',x,.124,z,a)
-    shadow(p,x,z,1.479,1.152,.158)
 }
 function avenueSeat(p,x,z,a,bin=true){
     const t=streetAnchor(p,'seat',x,.119,z,a)
-    shadow(p,x,z,3.257,1.338,.162)
     if(bin)streetAnchor(t,'litter',1.479,0,0)
 }
 const streetBatches=new Map()
@@ -317,10 +315,18 @@ function dressBoulevard(s){
             entries.push([data[0],data[1],m.clone()])
         }
     })
-    const lamps=signLamps.slice()
+    const lamps=signLamps.slice(),fragile=[],custom=new Map()
+    const crossing=new T.Group()
+    tube(crossing,0x354956,0,1.457,0,.053,2.927)
+    box(crossing,iron,0,2.586,0,1.08,1.08,.117)
+    face(crossing,crossingSign(),0,2.586,.064,1.035,1.035)
+    bake(crossing)
+    crossing.children.forEach((part,i)=>custom.set('sign'+i,part))
     function push(id,mat,color,near,far){
         if(!streetBatches.has(id))streetBatches.set(id,{poses:[],near,far})
-        streetBatches.get(id).poses.push({mat,color:new T.Color(color),loc:v3().setFromMatrixPosition(mat)})
+        const pose={id,mat,color:new T.Color(color),loc:v3().setFromMatrixPosition(mat)}
+        streetBatches.get(id).poses.push(pose)
+        return pose
     }
     const lightColor=0xffdda4
     for(const [id,tint,mat] of entries){
@@ -332,17 +338,21 @@ function dressBoulevard(s){
                 push('leaves'+suffix,mat,tint,nearD,maxD)
             }
         }else if(id==='lamp'){
-            push('lamp',mat,tint,0,176);push('bulb',mat,tint,0,176)
+            fragile.push({id,mat,halo:lamps.length,parts:[push('lamp',mat,tint,0,176),push('bulb',mat,tint,0,176)]})
             lamps.push([v3(0,5.095,2.081).applyMatrix4(mat),lightColor,2.317])
         }else if(id==='red'||id==='green'){
-            push('signal',mat,tint,0,96)
-            push(id==='red'?'stop':'go',mat,tint,0,96)
+            fragile.push({id:'signal',mat,halo:lamps.length,parts:[push('signal',mat,tint,0,96),push(id==='red'?'stop':'go',mat,tint,0,96)]})
             lamps.push([v3(0,id==='red'?4.37:3.458,.453).applyMatrix4(mat),id==='red'?0xff3d16:0x38ffb1,1.206])
+        }else if(id==='seat'){
+            fragile.push({id,mat,parts:[push(id,mat,tint,0,91)]})
+        }else if(id==='crossing'){
+            fragile.push({id,mat,parts:[...custom.keys()].map(k=>push(k,mat,tint,0,93))})
         }else push(id,mat,tint,0,({drain:30,cover:27,seat:55,litter:51,roof:89,gable:229,juliet:91,condenser:48,portico:82,sunshade:73,fluted:56})[id]||70)
     }
     for(const [id,b] of streetBatches){
-        b.mesh=new T.InstancedMesh(propGeometry(id),streetMaterial(id),b.poses.length)
-        b.mesh.frustumCulled=false;b.mesh.castShadow=!['glow','spray'].includes(districtKit.meshes[id][0])&&id!=='cover'&&id!=='drain'
+        const part=custom.get(id)
+        b.mesh=new T.InstancedMesh(part?.geometry||propGeometry(id),part?.material||streetMaterial(id),b.poses.length)
+        b.mesh.frustumCulled=false;b.mesh.castShadow=!['glow','spray'].includes(districtKit.meshes[id]?.[0])&&id!=='cover'&&id!=='drain'
         b.mesh.receiveShadow=true;b.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
         s.add(b.mesh)
     }
@@ -355,12 +365,13 @@ function dressBoulevard(s){
         uniforms:{tex:{value:haloTexture()},pixelH:{value:renderer.domElement.height}},
         transparent:true,blending:T.AdditiveBlending,vertexColors:true,depthWrite:false,
         vertexShader:`attribute float scale0;uniform float pixelH;varying vec3 tint;
-            void main(){vec4 p=modelViewMatrix*vec4(position,1.);float d=-p.z;tint=color*(1.-smoothstep(68.,112.,d));
+            void main(){vec4 p=modelViewMatrix*vec4(position,1.);float d=-p.z;tint=color*step(.01,scale0)*(1.-smoothstep(68.,112.,d));
             gl_PointSize=clamp(scale0*.5*pixelH*projectionMatrix[1][1]/max(.1,d),1.,320.);
             p.z+=.38; gl_Position=projectionMatrix*p;}`,
         fragmentShader:`varying vec3 tint;uniform sampler2D tex;void main(){float a=texture2D(tex,gl_PointCoord).a;gl_FragColor=vec4(tint,a*.6);}`
     }))
     halo.renderOrder=6;s.add(halo)
+    s.userData.impacts=streetImpacts(s,fragile,geo.attributes.scale0)
     const view=new T.Frustum(),vp=new T.Matrix4(),sphere=new T.Sphere()
     s.onBeforeRender=(renderer,scene,camera)=>{
         s.userData.reflections()
@@ -372,6 +383,7 @@ function dressBoulevard(s){
             const big=id.startsWith('trunk')||id.startsWith('leaves')
             let count=0
             for(const it of b.poses){
+                if(it.broken)continue
                 const d=(it.loc.x-p.x)**2+(it.loc.z-p.z)**2
                 if(d>=b.far*b.far||d<b.near*b.near)continue
                 sphere.center.copy(it.loc);sphere.center.y+=big?4:2.4;sphere.radius=big?10:id==='gable'?24:4.7
@@ -382,6 +394,198 @@ function dressBoulevard(s){
             if(count){b.mesh.instanceMatrix.needsUpdate=true;b.mesh.instanceColor.needsUpdate=true}
         }
     }
+}
+
+// Split the original Blender mesh once. Keep its bevels, normals and wood colours.
+function splitStreetSeat(mesh){
+    const src=mesh.geometry,{position:p,color:c}=src.attributes,idx=src.index.array
+    const subsets=Array.from({length:11},()=>[])
+    for(let i=0;i<idx.length;i+=3){
+        const a=idx[i],b=idx[i+1],d=idx[i+2]
+        const y=(p.getY(a)+p.getY(b)+p.getY(d))/3,z=(p.getZ(a)+p.getZ(b)+p.getZ(d))/3
+        const part=c.getX(a)>c.getY(a)*1.3?
+            (y<.59?clip(round(2-z/.119),0,4):5+clip(round((y-.686)/.124),0,3)):
+            (p.getX(a)<0?9:10)
+        subsets[part].push(a,b,d)
+    }
+    const parts=[]
+    subsets.forEach((indices,i)=>{
+        if(!indices.length)return
+        const g=new T.BufferGeometry(),nodes=new Map(),vertices=[]
+        g.setIndex(indices.map(j=>{
+            if(!nodes.has(j)){nodes.set(j,vertices.length);vertices.push(j)}
+            return nodes.get(j)
+        }))
+        for(const [name,attr] of Object.entries(src.attributes)){
+            const buf=new Float32Array(3*vertices.length)
+            vertices.forEach((j,k)=>v3().fromBufferAttribute(attr,j).toArray(buf,k*3))
+            g.setAttribute(name,new T.BufferAttribute(buf,3))
+        }
+        g.computeBoundingBox()
+        const center=g.boundingBox.getCenter(v3()),size=g.boundingBox.getSize(v3())
+        g.translate(-center.x,-center.y,-center.z)
+        // The break moves from slat to slat, so the two ends are uneven.
+        const cut=i<9?.5+.18*sin(i*31.86+1):1
+        for(const [t,u] of (i<9?[[0,cut],[cut,1]]:[[0,1]])){
+            const fraction=u-t,offset=center.clone()
+            offset.x+=size.x*((u+t)*.5-.5)
+            parts.push({g,offset,fraction,half:v3(size.x*fraction,size.y,size.z).multiplyScalar(.5)})
+        }
+    })
+    return parts
+}
+function streetImpacts(scene,props,halos){
+    const walls=new Map(),targets=new Map(),debris=[],broken=[]
+    const key=(x,z)=>floor(x/16)*128+floor(z/16)
+    function index(map,item,x,z,a,b){
+        for(let i=floor((x-a)/16);i<=floor((x+a)/16);i++)for(let j=floor((z-b)/16);j<=floor((z+b)/16);j++){
+            const id=i*128+j
+            if(!map.has(id))map.set(id,[])
+            map.get(id).push(item)
+        }
+    }
+    for(const w of scene.userData.walls)index(walls,w,w[0],w[1],w[2]+2,w[3]+2)
+    function wall(x,z,r){
+        const cell=walls.get(key(x,z))
+        if(cell)for(const w of cell)if(abs(w[0]-x)<w[2]+r&&abs(w[1]-z)<w[3]+r)return true
+        return false
+    }
+    for(const obj of props){
+        const e=obj.mat.elements,s=hypot(e[0],e[2]),bench=obj.id==='seat'
+        Object.assign(obj,{x:e[12],z:e[14],u:e[0]/s,v:e[2]/s,w:(bench?1.023:.15)*s,d:(bench?.34:.15)*s})
+        if(obj.halo!=null)obj.glow=halos.getX(obj.halo)
+        index(targets,obj,obj.x,obj.z,9,9)
+    }
+    function onFoot(x,z,r){
+        const cell=targets.get(key(x,z))
+        if(cell)for(const a of cell){
+            const dx=x-a.x,dz=z-a.z
+            if(!a.broken&&abs(dx*a.u+dz*a.v)<a.w+r&&abs(dz*a.u-dx*a.v)<a.d+r)return true
+        }
+        return false
+    }
+    const seat=streetBatches.get('seat').mesh,shards=splitStreetSeat(seat)
+    const rotation=new T.Quaternion(),axis=v3(),contact=v3(),temp=v3()
+    function clearBody(i){
+        const b=debris.splice(i,1)[0]
+        scene.remove(b.o,b.shade)
+    }
+    function launch(a,dx,dz,speed,side,part){
+        if(debris.length>=64)clearBody(0)
+        const o=group(scene),scale=v3()
+        a.mat.decompose(o.position,o.quaternion,scale)
+        const bench=!!part,lamp=a.id==='lamp',light=a.id==='signal'
+        const center=bench?part.offset:v3(0,lamp?2.89:light?2.61:1.75,0)
+        const half=bench?part.half:v3(lamp?.18:.12,center.y,lamp?.18:.12)
+        const pins=[]
+        // Contacts for both ends of a pole and its overhanging lamp head.
+        if(bench){
+            const board=new T.Mesh(part.g,seat.material)
+            board.scale.x=part.fraction;o.add(board)
+            for(let u of [-1,1])for(let v of [-1,1])for(let w of [-1,1])pins.push([u*half.x,v*half.y,w*half.z,0])
+        }else{
+            for(const it of a.parts){
+                const mesh=streetBatches.get(it.id).mesh
+                if(it.id==='stop'||it.id==='go')continue
+                const piece=new T.Mesh(mesh.geometry,it.id==='bulb'?mat(0x989d9a):mesh.material)
+                piece.position.copy(center).negate();o.add(piece)
+            }
+            const top=lamp?6.14:light?4.63:3.13
+            pins.push([0,-center.y+.16,0,.16],[0,top-center.y-.07,0,.08])
+            if(lamp)pins.push([0,5.25-center.y,2.08,.44],[0,5.82-center.y,1.25,.085])
+            else for(let k of [-1,1])for(let h of [0,1])pins.push([k*(light?.3:.54),top-center.y-h*(light?1.45:1.08),light?.28:0,light?.24:.067])
+        }
+        o.scale.copy(scale);o.position.add(temp.copy(center).multiply(scale).applyQuaternion(o.quaternion))
+        const scatter=(n=1)=>(Math.random()-.5)*2*n
+        const energy=min(speed,38),push=(bench?.29:.48)*energy+(bench?2.8:4)
+        const across=scatter(bench?3.7:1.05)+side*min(4,energy*.15)
+        const velocity=v3(dx*push-dz*across,(bench?2.8:3.92)+.14*energy+scatter(bench?1.94:.5),dz*push+dx*across)
+        const spin=2.24+.098*energy
+        const omega=bench?v3(scatter(11),scatter(8),scatter(13)):v3(-dz*spin,scatter(1.34)+side,dx*spin)
+        const shade=shadow(scene,o.position.x,o.position.z,1,1,.031)
+        debris.push({o,shade,pins,velocity,omega,inv:2.6/max(.08,half.lengthSq()*scale.x**2),age:0,sleep:false,bench,scale:scale.x})
+    }
+    function hide(a,state){
+        a.broken=state
+        for(const pose of a.parts)pose.broken=state
+        if(a.halo!=null){halos.setX(a.halo,state?0:a.glow);halos.needsUpdate=true}
+        renderer.shadowMap.needsUpdate=true
+    }
+    // Continuous oriented box test. Only objects in the vehicle's cell can be hit.
+    function hit(p,x,z,yaw,w,d,speed){
+        const distance=hypot(x-p.x,z-p.z)
+        if(distance<1e-6||abs(speed)<.05)return 0
+        const cell=targets.get(key(x,z))
+        if(!cell)return 0
+        const dx=(x-p.x)/distance,dz=(z-p.z)/distance,u=cos(yaw),v=sin(yaw)
+        const depth=d+distance*.5
+        let hits=0
+        for(const a of cell){
+            if(a.broken)continue
+            const X=a.x-(x+p.x)*.5,Z=a.z-(z+p.z)*.5
+            const c=abs(u*a.u+v*a.v),s=abs(u*a.v-v*a.u)
+            if(abs(X*u+Z*v)>w+a.w*c+a.d*s||abs(X*v-Z*u)>depth+a.w*s+a.d*c||
+               abs(X*a.u+Z*a.v)>a.w+w*c+depth*s||abs(X*a.v-Z*a.u)>a.d+w*s+depth*c)continue
+            const side=clip((Z*dx-X*dz)/w,-1,1)
+            hide(a,true);broken.push(a);hits++
+            if(a.id==='seat'){
+                for(const part of shards)launch(a,dx,dz,abs(speed),side,part)
+                for(let i=0;i<5;i++)tone(94+57*i,.08,.19,'triangle',i*.018,.26)
+            }else{
+                launch(a,dx,dz,abs(speed),side)
+                tone(81,.16,.28,'triangle',0,.32);tone(591,.24,.085,'sine',.02,.75)
+            }
+        }
+        return hits
+    }
+    function integrate(b,dt){
+        const {o,velocity:v,omega:w,pins,inv}=b
+        v.y-=9.81*dt
+        const x=o.position.x+v.x*dt,z=o.position.z+v.z*dt
+        if(wall(x,z,.1)&&!wall(o.position.x,o.position.z,.1)){v.x*=-.26;v.z*=-.26}
+        o.position.addScaledVector(v,dt)
+        const angle=w.length()
+        if(angle>.001)o.quaternion.premultiply(rotation.setFromAxisAngle(axis.copy(w).normalize(),angle*dt)).normalize()
+        let bottom=Infinity
+        for(const [x,y,z,r] of pins){
+            temp.set(x,y,z).multiply(o.scale).applyQuaternion(o.quaternion)
+            if(temp.y-r<bottom){bottom=temp.y-r;contact.copy(temp)}
+        }
+        if(o.position.y+bottom<.026){
+            o.position.y=.026-bottom
+            const vn=v.y+w.z*contact.x-w.x*contact.z
+            if(vn<0){
+                const impulse=-(abs(vn)>1?1.28:1)*vn/(1+inv*(contact.x**2+contact.z**2))
+                v.y+=impulse
+                w.x-=contact.z*impulse*inv;w.z+=contact.x*impulse*inv
+                const friction=max(0,1-impulse*.63/max(.1,hypot(v.x,v.z)))
+                v.x*=friction;v.z*=friction
+                w.multiplyScalar(exp(-dt*5))
+            }
+            if(b.age>1.3&&v.lengthSq()<.12&&w.lengthSq()<.15)b.sleep=true
+        }
+        const shade=b.shade
+        shade.position.set(o.position.x,.034,o.position.z)
+        axis.set(b.bench?1:0,b.bench?0:1,0).applyQuaternion(o.quaternion)
+        shade.rotation.z=atan2(-axis.z,axis.x)
+        shade.scale.set((b.bench?1.51:6.14)*hypot(axis.x,axis.z)+.48,b.bench?.48:.93,1)
+        shade.visible=o.position.y<1.6
+    }
+    function tick(dt){
+        for(let i=debris.length-1;i>=0;i--){
+            const b=debris[i]
+            b.age+=dt
+            if(b.age>18){clearBody(i);continue}
+            if(!b.sleep)for(let left=dt;left>1e-7;left-=1/100)integrate(b,min(.01,left))
+            if(b.age>17){b.o.scale.setScalar(b.scale*max(.001,18-b.age));b.shade.visible=false}
+        }
+    }
+    function reset(){
+        for(const obj of broken)hide(obj,false)
+        broken.length=0
+        while(debris.length)clearBody(0)
+    }
+    return {hit,onFoot,wall,tick,reset,props,debris}
 }
 
 const sunVector=v3(.196,.207,-1).normalize()
@@ -442,7 +646,7 @@ function asphalt(s){
             vec2 world=place.xz;
             vec3 eyeRay=normalize(place-cameraPosition);
             float eyeD=length(place-cameraPosition);
-            vec3 mask=texture2D(survey,(world+vec2(342.,379.))*vec2(.0015625,-.0015625)+vec2(0.,1.)).rgb;
+            vec3 mask=texture2D(survey,(world+vec2(626.,664.))/vec2(910.,-925.)+vec2(0.,1.)).rgb;
             float strip=mask.r;
             float road=smoothstep(.552,.671,strip);
             float stripe=max(mask.g,mask.b);
@@ -510,8 +714,8 @@ function asphalt(s){
             outgoingLight=mix(edge,base,road);
             #include <opaque_fragment>`)
     }
-    material.customProgramCacheKey=()=>'city-asphalt-v6'
-    const ground=face(s,material,-36,.00048,-59,612,640,0,-pi/2)
+    material.customProgramCacheKey=()=>'city-asphalt-v11'
+    const ground=face(s,material,-178,.00048,-201.5,896,925,0,-pi/2)
     ground.castShadow=false;ground.receiveShadow=true
 }
 let sidewalkMaterial
@@ -1334,7 +1538,6 @@ function outside(){
         tree(g,-32+12*k,14,1.33,k===1)
         avenueSeat(g,-32+6*k,12.9,pi)
         solid(g,-32+12*k,14,.62,.62)
-        solid(g,-32+6*k,12.9,2.12,.7)
     }
     const d=group(g,-34,0,-23)
     solid(d,0,-5,31.76,10);solid(d,0,-1.7,9.85,5.63)
@@ -1373,7 +1576,7 @@ function outside(){
     for(let k of [-1,1]){
         tree(g,-34+12*k,-17,1.37,true)
         avenueSeat(g,-34+8*k,-17,0)
-        solid(g,-34+12*k,-17,.64,.64);solid(g,-34+8*k,-17,2.1,.69)
+        solid(g,-34+12*k,-17,.64,.64)
     }
     bake(g)
     // The short straight section uses the track profile and spacing from the line.
@@ -2747,6 +2950,7 @@ function visit(a){
         notify('Ты дома. Новое утро можно начать через паузу.')
         return
     }
+    if(a.drive)return seat(true)
     if(a.id==='south')return southernStart()
     if(a.id==='bus')return busMenu()
     if(a.id==='taxi')return dispatchMenu()
@@ -3196,7 +3400,7 @@ function leaveCar(){
     let exit
     outer: for(const k of [-1,1,-1.55,1.55])for(const f of [0,1.8,-1.8]){
         const x=p.x+cos(p.yaw)*k*2.14+sin(p.yaw)*f,z=p.z+sin(p.yaw)*k*2.14-cos(p.yaw)*f
-        if(!blockedCity(x,z,.29)&&!courier.driverNear(x,z)){exit={x,z};break outer}
+        if(!blockedCity(x,z,.29)&&!boulevard.userData.impacts.onFoot(x,z,.29)&&!courier.driverNear(x,z)){exit={x,z};break outer}
     }
     if(!exit){notify('Подъедь к свободному месту');return}
     parkedCar={x:p.x,z:p.z,yaw:p.yaw}
@@ -3205,7 +3409,7 @@ function leaveCar(){
     save();closeMenu()
 }
 function blockedCity(x,z,w){
-    return roadBarrier(x,z,w)||boulevard.userData.walls.some(([u,v,a,b])=>abs(u-x)<a+w&&abs(v-z)<b+w)
+    return roadBarrier(x,z,w)||boulevard.userData.impacts.wall(x,z,w)
 }
 function positionCar(ds){
     const c=auto.body,p=walker
@@ -3252,6 +3456,11 @@ function autoStep(dt){
         if(abs(speed)>2.35){if(task)task.damage++;tone(81,.16);notify(task?.id===0||task?.id===3?'Удар · премия за бережную езду потеряна':'Препятствие · дай задний ход',true)}
         auto.speed=auto.acc=0
     }else{
+        const strikes=boulevard.userData.impacts.hit(p,x,z,yaw,m.w,m.d,speed)
+        if(strikes){
+            speed*=Math.pow(auto.id===BUS_ID?.95:.85,strikes)
+            if(task)task.damage+=strikes
+        }
         p.x=x;p.z=z;p.yaw=yaw;auto.speed=speed;account.weekend.meters+=abs(ds)
     }
     walker.speed=auto.speed
@@ -3317,17 +3526,21 @@ Object.assign(paths,{
  flag:'<path d="M5 21V4m0 1c6-6 8 4 15-1v10c-6 5-9-5-15 0"/>'
 })
 spots.push(
- {id:'cars',x:96,z:-14,yaw:0,icon:'car',name:'Автосалон',place:'Мотор • пр. Мира',color:'#9fe0bb',act:'В автосалон',info:'Выбери личную машину и отправляйся в город. Седан уже в гараже.',pay:'6 моделей'},
+ {id:'cars',x:96,z:-14,yaw:0,icon:'car',name:'Автосалон',place:'Мотор • пр. Мира',color:'#9fe0bb',act:'В автосалон',info:'Выбери личную машину и отправляйся в город. Седан уже в гараже.',pay:'12 моделей'},
  {id:'agent',x:-96,z:14,yaw:pi,icon:'key',name:'Риелтор',place:'Бюро «Ключи»',color:'#d2b4ff',act:'Поговорить с риелтором',info:'Посмотри квартиры с Анной. Купленное жильё можно сделать своим домом или вернуться в прежнюю квартиру.',pay:'2 свободные квартиры'}
+)
+spots.push(
+ {id:'north',drive:true,x:-27,z:-500,yaw:0,icon:'flag',name:'Северное кольцо',place:'Северный район',color:'#9fdcff',act:'За руль',info:'На запад за кольцом уходит проспект к обсерватории. По восточной дороге можно доехать до реки.',pay:'Свободная поездка'},
+ {id:'west',drive:true,x:-322,z:82,yaw:0,icon:'flag',name:'Западный проспект',place:'Западный район',color:'#f8c582',act:'За руль',info:'Проспект ведёт к кольцу у старой пристани. За ним начинается западная объездная.',pay:'Свободная поездка'}
 )
 function radar(c,big=false){
     const ctx=c.getContext('2d'),w=c.width,h=c.height
     const p=mode==='home'?spot('home'):walker,goal=big&&!task?spot(mapPick):driveTarget()
-    const size=big?946:driving?242:195,scale=w/size
-    const x=big?-21:clip(p.x,-333+size*.37,284-size*.37),z=big?64:clip(p.z,-343+size*.37,527-size*.37)
+    const size=big?1240:driving?242:195,scale=w/size
+    const x=big?-174:clip(p.x,-633+size*.37,284-size*.37),z=big?-71:clip(p.z,-668+size*.37,527-size*.37)
     ctx.setTransform(scale,0,0,scale,w/2-x*scale,h/2-z*scale)
-    ctx.fillStyle='#192f40';ctx.fillRect(-500,-380,1000,1000)
-    atlasStreets(ctx,big)
+    ctx.fillStyle='#192f40';ctx.fillRect(-850,-760,1500,1500)
+    atlasStreets(ctx,big,false,x,z,size*.5+12)
     if(big||z>129)drawSouth(ctx,big)
     if(task?.id===4){
         let start=goal
@@ -3372,7 +3585,7 @@ function mapMenu(){
     const stat=!canWork(a.id)?'Откроется на уровне '+rankNeeds[a.id]:a.id==='taxi'?'Поездки · '+cabLog.trips+'　Рейтинг · '+taxiRank()+' ★':work?'Смены · '+account.shifts[a.id]+'　Доход · '+rub(account.income[a.id]):a.pay
     const stamps=spots.slice(0,3).map(q=>'<i style="--pin:'+q.color+'" class="'+(account.stamps.includes(q.id)?'complete':'')+'" title="'+q.name+'">'+icon(q.icon)+'</i>').join('')
     const buttons=task?btn('side','Мой заказ','yellow')+btn('mapBack','Вернуться'):!canWork(a.id)?btn('career','Как открыть работу','yellow'):driving?btn('navigate-'+a.id,'Маршрут на машине','yellow')+btn('mapBack','Назад'):
-        a.id==='south'?btn('walk-south','Идти пешком')+btn('ringDrive','За руль','yellow'):a.id==='home'&&mode==='home'?btn('mapBack','Вернуться')+btn('openStore','Магазин','yellow'):btn('walk-'+a.id,'Идти пешком')+btn('go-'+a.id,'Ко входу '+icon('arrow'),'yellow')
+        a.drive?btn('walk-'+a.id,'Идти пешком')+btn('drive-'+a.id,'За руль','yellow'):a.id==='south'?btn('walk-south','Идти пешком')+btn('ringDrive','За руль','yellow'):a.id==='home'&&mode==='home'?btn('mapBack','Вернуться')+btn('openStore','Магазин','yellow'):btn('walk-'+a.id,'Идти пешком')+btn('go-'+a.id,'Ко входу '+icon('arrow'),'yellow')
     openMenu('map','<div class="cityHead"><div>'+icon('map')+'Карта города</div>'+btn('career',rankInfo(),'rankBadge')+'<b>'+rub(account.cash)+'</b>'+btn('mapBack',icon('close'),'closeMap')+'</div>'+
     '<div class="overview"><div id="atlas"><canvas id="bigMap" width="790" height="790"></canvas><span class="north">↑ С</span><div class="atlasTitle" style="--pin:'+a.color+'">'+(task?icon('flag')+driveTarget().name:icon(a.icon)+a.place)+' · '+round(dist(mode==='home'?spot('home'):walker,task?driveTarget():a))+' м</div></div>'+
     '<div class="listing" style="--pin:'+a.color+'"><div id="destList">'+marks+'</div><strong>'+a.name+(work?' · '+a.pay:'')+'</strong><p>'+a.info+'</p>'+
@@ -3392,6 +3605,7 @@ function cityCommand(code){
     mapPick=id
     if(type==='select'){mapMenu();return true}
     if(!checkJob(id))return true
+    if(type==='drive'&&a.drive&&!driving&&!task){enterStreet(id,true);seat(true);return true}
     if(type==='go'&&!driving){enterStreet(id,true);return true}
     if(type==='navigate'&&driving){
         if(task){closeMenu();notify('Сначала заверши задание или отмени его в меню поездки');return true}
@@ -3542,7 +3756,10 @@ const cabStops=[
  [32,60.2,'Вокзал'],[96,124.2,'Площадь Плаза'],[-96,-67.8,'Кинотеатр'],[-32,-67.8,'Библиотека'],
  [181,-119,'Речная'],[-160,198,'Зимний сад'],[243,131,'Набережная'],[-229,-64,'Западный парк'],
  [-32,67.8,'Почта'],[32,124.2,'Пекарный переулок'],[-96,124.2,'Пристань'],[96,-67.8,'Таксопарк'],
- [162,198,'Гостиница'],[-129,-211,'Северная площадь'],[237,-195,'Восточный парк'],[-209,128,'Бульвар'],[72,368.8,'Озеро'],[-65,361.2,'Сосновая роща'],[57,481.8,'Гостевой дом'],[-108,-307,'Северная застава'],[45,-309,'Деловой центр'],[-272,-188,'Горный парк'],[195,227,'Южный мост'],[-164,-126,'Депо автобусов'],[122,6,'Порт']
+ [162,198,'Гостиница'],[-129,-211,'Северная площадь'],[237,-195,'Восточный парк'],[-209,128,'Бульвар'],[72,368.8,'Озеро'],[-65,361.2,'Сосновая роща'],[57,481.8,'Гостевой дом'],[-108,-307,'Северная застава'],[45,-309,'Деловой центр'],[-272,-188,'Горный парк'],[195,227,'Южный мост'],[-164,-126,'Депо автобусов'],[122,6,'Порт'],
+ [-324,95,'Западный проспект'],[-459,156,'Старая пристань'],[-567,5,'Верфи'],[-497,-151,'Литейная'],
+ [-343,-324,'Берёзовая'],[-336,-465,'Проспект Науки'],[-496,-613,'Обсерватория'],[-195,-557,'Еловая'],
+ [-30,-495,'Северное кольцо'],[77,-615,'Сосновый бор'],[226,-545,'Яхт-клуб'],[176,-387,'Речной спуск']
 ]
 const cabNames=['Лена','Миша','Нина','Олег','Алиса','Женя','Глеб','Анна','Саша','Лев','Вика','Лиза']
 let dispatchOrders=[],cabPage=0,cabLamp
@@ -3884,10 +4101,10 @@ function cityTowers(s){
             #include <opaque_fragment>`)
     }
     const g=group(s)
-    for(let i=0;i<109;i++){
-        const a=tau*i/109,far=448+cos(a*13)*23+82*(i%2),k=cos(a*9+1)
+    for(let i=0;i<161;i++){
+        const a=tau*i/161,far=110+cos(a*13)*23+82*(i%2),k=cos(a*9+1)
         const h=32+49*(.5+k*.5)+32*(.5+sin(i*3.82)*.5)+(i%9===1?36:0)
-        const x=sin(a)*far,z=cos(a)*far
+        const t=1/max(abs(sin(a)),abs(cos(a))),x=-174+sin(a)*(435*t+far),z=-194+cos(a)*(455*t+far)
         const tower=group(g,x,0,z+(z>0?374*clip((374-abs(x))/71,0,1):0),a+.28*sin(i))
         const size=18+.046*h+3*cos(i*8)
         box(tower,material,0,h*.5,0,size,h,size*.92)
@@ -4205,8 +4422,11 @@ const metro=(()=>{
     }
     function join(line,width,ring=false,zone=false){
         const rd={line,width,ring,zone,id:roads.length,length:0}
+        rd.x0=rd.x1=line[0].x;rd.z0=rd.z1=line[0].z
         roads.push(rd)
         line.forEach((v,i)=>{
+            rd.x0=min(rd.x0,v.x);rd.x1=max(rd.x1,v.x)
+            rd.z0=min(rd.z0,v.z);rd.z1=max(rd.z1,v.z)
             v.touch.push([rd,i])
             if(!i)return
             const a=line[i-1],len=dist(a,v)
@@ -4328,6 +4548,105 @@ const metro=(()=>{
     local(Lido,[114,184],[97,218],[58,235],B)
     local(Lido,[143,182],[148,215],[162,238],C)
     avenue(Canal,[195,218],[192,241],C)
+    // West bank. The old cliff road now leads to the foundry and the new port.
+    const wharf=[-563,178],dock=[-449,203],works=[-350,197],grove=[-582,59],fair=[-367,91]
+    const [fn,fe,fs,fw]=circle(-462,82,20,5.9)
+    const cut=[-564,-55],loom=[-455,-34],gate=[-358,-25]
+    const rock=[-571,-170],forge=[-443,-161],pass=[-362,-151]
+    const fall=[-541,-261],kiln=[-460,-272],ridge=[-345,-274]
+    avenue(End,[-257,218],[-303,208],works)
+    avenue(works,[-410,204],dock)
+    local(dock,[-513,211]);local([-513,211],wharf)
+    local(wharf,[-581,144],[-587,106],grove)
+    local(grove,[-576,11],cut)
+    avenue(cut,[-576,-94],[-581,-137],rock)
+    avenue(rock,[-546,-217],fall)
+    local(dock,[-466,151],fs)
+    avenue(fn,[-462,17],loom)
+    avenue(loom,[-442,-96],forge)
+    avenue(forge,[-456,-221],kiln)
+    lane(works,[-374,150],fair)
+    local(fair,[-357,35],gate)
+    avenue(gate,[-367,-80],pass)
+    avenue(pass,[-345,-210],ridge)
+    avenue(grove,[-547,78],[-520,82]);avenue([-520,82],fw)
+    avenue(fe,fair)
+    avenue(fair,[-299,91],West)
+    lane(cut,[-518,-58]);lane([-518,-58],loom)
+    local(loom,[-418,-21],gate)
+    avenue(gate,Cliff)
+    avenue(rock,[-526,-152]);avenue([-526,-152],forge)
+    local(forge,pass)
+    local(pass,[-316,-155],Bend)
+    local(fall,kiln)
+    avenue(kiln,[-405,-261],ridge)
+    avenue(ridge,[-279,-283]);avenue([-279,-283],[-245,-276],Note)
+    // North ridge, observatory and river road.
+    const spur=[-561,-385],birch=[-455,-370],summit=[-338,-388],mine=[-212,-387]
+    const museum=[-93,-390],arts=[12,-372],glass=[117,-378],quay=[227,-365]
+    const westEnd=[-570,-497],lime=[-446,-493],highway=[-338,-482],opera=[-210,-501]
+    const [an,ae,as,aw]=circle(-80,-491,24,6.1)
+    const school=[23,-493],parkway=[121,-505],yacht=[216,-490]
+    const watch=[-539,-600],lab=[-445,-613],solar=[-319,-604],fir=[-202,-612]
+    const lake=[-83,-595],pines=[19,-613],nova=[125,-614],cape=[222,-587]
+    local(fall,[-548,-307],[-572,-345],spur)
+    local(spur,[-558,-444]);local([-558,-444],westEnd)
+    avenue(westEnd,[-578,-548],watch)
+    local(kiln,[-447,-324],birch)
+    lane(birch,[-469,-422]);lane([-469,-422],lime)
+    local(lime,lab)
+    avenue(ridge,[-333,-327],summit)
+    avenue(summit,[-338,-433]);avenue([-338,-433],highway)
+    avenue(highway,[-349,-549],solar)
+    local(Note,[-212,-315],mine)
+    local(mine,[-224,-443]);local([-224,-443],opera)
+    lane(opera,[-186,-551],fir)
+    local(Hill,[-77,-338],museum)
+    avenue(museum,[-79,-436]);avenue([-79,-436],as)
+    avenue(an,lake)
+    local([-14,-298],[7,-336],arts)
+    local(arts,[4,-436],school)
+    local(school,[28,-551],pines)
+    avenue(High,[111,-330],glass)
+    avenue(glass,[134,-437],parkway)
+    local(parkway,[112,-561],nova)
+    local(Pier,[244,-268],[243,-327],quay)
+    local(quay,[211,-427],yacht)
+    avenue(yacht,[234,-541],cape)
+    local(spur,[-498,-363],birch)
+    local(birch,[-406,-385],summit)
+    local(summit,[-285,-375]);local([-285,-375],mine)
+    avenue(mine,[-147,-400],museum)
+    avenue(museum,[-48,-387],arts)
+    local(arts,[67,-361],glass)
+    local(glass,[173,-388],quay)
+    avenue(westEnd,[-504,-508],lime)
+    avenue(lime,highway)
+    avenue(highway,[-277,-495]);avenue([-277,-495],opera)
+    avenue(opera,[-141,-491],aw)
+    avenue(ae,school)
+    avenue(school,[72,-501],parkway)
+    avenue(parkway,[172,-501],yacht)
+    avenue(watch,[-492,-618],lab)
+    local(lab,[-382,-592],solar)
+    avenue(solar,[-276,-623]);avenue([-276,-623],fir)
+    avenue(fir,[-133,-600],lake)
+    local(lake,[-32,-605],pines)
+    local(pines,[73,-620],nova)
+    avenue(nova,[174,-606],cape)
+    // Short residential links, with explicit junctions where they cross the avenues.
+    lane([-513,211],[-524,137],[-520,82])
+    lane([-520,82],[-511,20],[-518,-58])
+    lane([-518,-58],[-526,-152])
+    local([-279,-283],[-285,-375])
+    local([-285,-375],[-275,-435])
+    local([-275,-435],[-277,-495])
+    lane([-277,-495],[-250,-550],[-276,-623])
+    lane([-558,-444],[-469,-422])
+    lane([-469,-422],[-388,-436],[-338,-433])
+    lane([-338,-433],[-275,-435])
+    lane([-275,-435],[-224,-443])
+    local([-224,-443],[-142,-440],[-79,-436])
     for(const v of points){
         if(v.touch.length>=2&&!v.touch.some(([r])=>r.ring))junctions.push(v)
     }
@@ -4396,7 +4715,14 @@ const metro=(()=>{
             }
         }
     }
-    return {roads,points,project,spawn,junctions,roundabouts,itinerary,snap,links}
+    // Nearby segments are already indexed with a 24 m margin around each cell.
+    function nearPlot(x,z,rim){
+        return roadTiles.get(tile(x,z))?.some(({a:p})=>{
+            const dx=max(0,abs(p.x-x)-16.9),dz=max(0,abs(p.z-z)-16.9)
+            return p.z<261&&dx*dx+dz*dz<rim*rim
+        })
+    }
+    return {roads,points,nearPlot,project,spawn,junctions,roundabouts,itinerary,snap,links}
 })()
 const centralLots=[
  [-32,21,0,20,12,12],[-34,-28,3,32,11,10],[-34,-54,0,39,12,14],
@@ -4407,13 +4733,13 @@ const centralLots=[
 const cityLots=(()=>{
     const lots=[],options=[]
     // Fill each irregular parcel from the street edge inward, keeping full road clearances.
-    for(let x=-285;x<=241;x+=4)for(let z=-304;z<=232;z+=4){
+    for(let x=-585;x<=241;x+=4)for(let z=-628;z<=232;z+=4){
         if(abs(x)<137&&abs(z)<138||abs(x+160)<44&&abs(z-215)<34||abs(x-182)<45&&abs(z+142)<34)continue
         const v=metro.project({x,z})
         if(v.d<26||v.d>51)continue
         const rim=v.seg.rd.width+1.6
-        if(metro.points.some(p=>p.z<261&&hypot(max(0,abs(p.x-x)-16.9),max(0,abs(p.z-z)-16.9))<rim))continue
-        const style=z< -220&&x< -102||x< -246&&z>32?3:floor(abs(2.93*cos(x*2+z*13)))
+        if(metro.nearPlot(x,z,rim))continue
+        const style=z< -220&&z> -343&&x< -102||x< -246&&z>137||x< -478&&z> -200&&z< -60?3:floor(abs(2.93*cos(x*2+z*13)))
         const score=abs(v.d-29)+3.6*sin(x*17+z*11)
         options.push({score,x,z,style})
     }
@@ -4430,7 +4756,7 @@ function plotClear(x,z,d){
 }
 function roadBarrier(x,z,r){
     if(z>260)return southernBlock(x,z,r)||abs(x)>253-r||abs(z-264)<3.1&&min(abs(x),abs(x+192),abs(x-192))>6.36
-    return x< -309+r||x>260-r||z< -324+r||metro.roundabouts.some(c=>hypot(x-c.x,z-c.z)<c.inner+r)
+    return x< -609+r||x>260-r||z< -649+r||metro.roundabouts.some(c=>hypot(x-c.x,z-c.z)<c.inner+r)
 }
 function closestLane(p,ok){
     let best=null,near=Infinity
@@ -4444,15 +4770,16 @@ function laneStop(x,z){
     const v=metro.project({x,z}),w=(v.seg.rd.width-1.92)*(v.side<0?-1:1)
     return [v.x-v.dz*w,v.z+v.dx*w]
 }
-function atlasStreets(ctx,big=false,courier=false){
+function atlasStreets(ctx,big=false,courier=false,cx=0,cz=0,radius=Infinity){
     ctx.lineJoin=ctx.lineCap='round'
     ctx.fillStyle='#284a44'
-    ctx.fillRect(-313,-329,576,590)
-    ctx.fillStyle='#306477';ctx.fillRect(264,-329,40,596)
+    ctx.fillRect(-613,-654,876,915)
+    ctx.fillStyle='#306477';ctx.fillRect(264,-654,40,920)
     for(const [x,z,i,w,d] of cityBuildings){
+        if(abs(x-cx)>radius+w/2||abs(z-cz)>radius+d/2)continue
         ctx.fillStyle=['#506575','#416580','#516c75','#756458'][i];ctx.fillRect(x-w/2,z-d/2,w,d)
     }
-    const show=courier?metro.roads.filter(r=>r.line.some(v=>abs(v.x)<102&&abs(v.z)<102)):metro.roads.filter(r=>!r.zone)
+    const show=courier?metro.roads.filter(r=>r.line.some(v=>abs(v.x)<102&&abs(v.z)<102)):metro.roads.filter(r=>!r.zone&&r.x1>=cx-radius&&r.x0<=cx+radius&&r.z1>=cz-radius&&r.z0<=cz+radius)
     for(let i=0;i<3;i++){
         ctx.strokeStyle=courier?['#6d8796','#263b54','#5b7083'][i]:['#54747e','#162d3e','#7495a1'][i]
         for(const r of show){
@@ -4491,7 +4818,16 @@ function trafficLoops(){
         route(b,e,[247,0],j,[211,195],y,[147,99],q),
         route(i,[-137,190],[-214,195],[-192,256]),
         route(p,[-213,-74],[-278,-164],w,z),
-        route(a,m,r,d,q,b,[66,-66],c,[-65,-65])
+        route(a,m,r,d,q,b,[66,-66],c,[-65,-65]),
+        route(z,[-367,91],[-582,59],[-563,178],[-350,197],[-214,195]),
+        route(w,[-358,-25],[-362,-151],[-571,-170],[-564,-55],[-582,59],[-367,91],z),
+        route([-541,-261],[-561,-385],[-570,-497],[-446,-493],[-338,-482],[-338,-388],[-345,-274]),
+        route([-539,-600],[-319,-604],[-202,-612],[-210,-501],[-446,-493],[-570,-497]),
+        route([-213,-259],[-212,-387],[-93,-390],[-80,-515],[-202,-612],[-319,-604],[-338,-388],[-345,-274]),
+        route([117,-378],[121,-505],[125,-614],[222,-587],[227,-365]),
+        route([12,-372],[23,-493],[121,-505],[117,-378]),
+        route([-53,-300],[-93,-390],[-80,-515],[19,-613],[23,-493],[12,-372],[-14,-298]),
+        route([-278,-164],[-362,-151],[-443,-161],[-460,-272],[-345,-274],[-213,-259])
     ]
 }
 for(const stop of cabStops){
@@ -4501,9 +4837,9 @@ for(const stop of cabStops){
 // Orthographic paint atlas in metres. The red channel stores the material band
 // and distance from the kerb, green and blue encode lane markings.
 function streetAtlas(){
-    const tex=canvasMat(3200,3200,g=>{
-        g.scale(5,5);g.translate(342,379)
-        g.fillStyle='black';g.fillRect(-342,-379,640,640)
+    const tex=canvasMat(4004,4070,g=>{
+        g.scale(4.4,4.4);g.translate(626,664)
+        g.fillStyle='black';g.fillRect(-626,-664,910,925)
         g.fillStyle='#530000';g.fillRect(-120,-120,240,240)
         for(const [x,z,id,w,d] of cityBuildings){
             g.beginPath()
@@ -4573,7 +4909,7 @@ function populateAvenues(s){
     const g=group(s)
     function solidAt(x,z,d){return s.userData.walls.some(([u,v,w,h])=>abs(u-x)<w+d&&abs(v-z)<h+d)}
     function suitable(p,d){
-        return p.z<254&&abs(p.x)<302&&p.x<258&&metro.project(p).d>6.36+d&&!solidAt(p.x,p.z,d+.5)&&spots.every(a=>dist(a,p)>4.47)
+        return p.z<254&&p.x> -602&&p.z> -642&&p.x<258&&metro.project(p).d>6.36+d&&!solidAt(p.x,p.z,d+.5)&&spots.every(a=>dist(a,p)>4.47)
     }
     for(const [j,c] of metro.roundabouts.entries()){
         const a=group(g,c.x,0,c.z),r=c.inner
@@ -4622,7 +4958,6 @@ function populateAvenues(s){
                 const lamp=linePosition(r,i,k,1.53)
                 if(suitable(lamp,.19)){
                     avenueLamp(g,lamp.x,lamp.z,lamp.yaw)
-                    solid(g,lamp.x,lamp.z,.215,.215)
                 }
                 const pit=linePosition(r,i,k,-.263)
                 streetAnchor(g,'drain',pit.x,.012,pit.z,pit.yaw)
@@ -4635,10 +4970,14 @@ function populateAvenues(s){
                 }
             }
         }
+        // Open benches face the road between lamp bays, away from crossings.
+        for(let i=8;i<n-5;i+=24){
+            const bench=linePosition(r,i,(r.id+i/8)%2?1:-1,1.98)
+            if(suitable(bench,.61))avenueSeat(g,bench.x,bench.z,bench.yaw,false)
+        }
         const p=r.line[floor(n/2)]
         if(n>11)streetAnchor(g,'cover',p.x,.013,p.z)
     }
-    const sign=crossingSign()
     for(const v of metro.junctions){
         if(v.touch.length<3)continue
         for(const [r,i] of v.touch){
@@ -4650,11 +4989,8 @@ function populateAvenues(s){
             if(v.touch.length>=4&&abs(v.x)+abs(v.z)<165){
                 streetAnchor(a,abs(cos(a.rotation.y))>.707?'green':'red',0,0,0)
             }else{
-                tube(a,0x354956,0,1.457,0,.053,2.927)
-                box(a,iron,0,2.586,0,1.08,1.08,.117)
-                face(a,sign,0,2.586,.064,1.035,1.035)
+                streetAnchor(a,'crossing',0,0,0)
             }
-            solid(a,0,0,.168,.168)
         }
     }
     for(const [x,z,a,l1,l2] of [
@@ -4671,7 +5007,7 @@ function populateAvenues(s){
         solid(a1,0,0,4.3,.15)
     }
     // Wooded banks in parcels too thin for an apartment block.
-    for(let i=0;i<42;i++)for(let j=0;j<42;j++){
+    for(let i=-22;i<42;i++)for(let j=-24;j<42;j++){
         const x=-304+i*13.53+sin(j*179+i*12.23)*6,z=-313+j*13.4+cos(j*18.72+i)*6
         if(abs(x)<121&&abs(z)<126||!plotClear(x,z,4.73)||metro.project({x,z}).d<13||!suitable({x,z},.672))continue
         streetAnchor(g,'tree',x,0,z,i*.45,1.04+.48*sin(x*3.23+j),pick([0xe68c23,0xbc4f21,0x659743,0x8eab38],j*3+i))
@@ -4687,11 +5023,11 @@ let reflectiveBlocks
 const carImage={value:new T.Vector4(10000,10000,0,1)},carTint={value:new T.Color()},carSize={value:new T.Vector3()}
 function blockTexture(){
     if(reflectiveBlocks)return reflectiveBlocks
-    const atlas=new Uint8Array(1024*1024*4)
+    const atlas=new Uint8Array(1024*1280*4)
     function block(x,z,style,w,d,h){
         const color=[0xc37850,0x748fa8,0xe4ac67,0x497584][style]
         for(let i=floor(x-w/2);i<ceil(x+w/2);i++)for(let j=floor(z-d/2);j<ceil(z+d/2);j++){
-            const off=4*(i+512+(j+404)*1024)
+            const off=4*(i+683+(j+714)*1024)
             atlas[off]=color>>16;atlas[off+1]=(color>>8)&255;atlas[off+2]=color&255;atlas[off+3]=min(255,round(h*6))
         }
     }
@@ -4700,14 +5036,14 @@ function blockTexture(){
     for(const x of [-71,-53,-36,38,57,79,99])block(x,341,1,10,8,7)
     for(const x of [-195,-171,-147])block(x,389,0,10,8,7)
     for(const x of [51,72,93,116])block(x,498,2,10,8,7)
-    const t=reflectiveBlocks=new T.DataTexture(atlas,1024,1024,T.RGBAFormat)
+    const t=reflectiveBlocks=new T.DataTexture(atlas,1024,1280,T.RGBAFormat)
     t.minFilter=t.magFilter=T.NearestFilter
     t.needsUpdate=true
     return t
 }
 function reflectExterior(m,kind='glass'){
     const transit=kind==='transit',glass=kind==='glass'||transit,brick=kind==='brick'
-    m.customProgramCacheKey=()=>'city-glazing-v7-'+kind
+    m.customProgramCacheKey=()=>'city-glazing-v11-'+kind
     m.onBeforeCompile=shader=>{
         shader.uniforms.neighbours={value:blockTexture()}
         shader.uniforms.glassSky={value:districtMap('skydome')}
@@ -4741,14 +5077,14 @@ function reflectExterior(m,kind='glass'){
         for(int i=1;i<=8;i++){
             float stepD=float(i)*9.;
             vec3 q=rayOrigin+stepD*R;
-            vec4 value=texture2D(neighbours,(q.xz+vec2(512.,404.))/1024.);
+            vec4 value=texture2D(neighbours,(q.xz+vec2(683.,714.))/vec2(1024.,1280.));
             if(q.y>0. && q.y<value.a*42.5){hit=stepD;mass=value;break;}
         }
         if(hit>0.){
             float delta=4.5;
             for(int i=0;i<3;i++){
                 vec3 candidate=rayOrigin+R*(hit-delta);
-                float y=texture2D(neighbours,(candidate.xz+vec2(512.,404.))/1024.).a*42.5;
+                float y=texture2D(neighbours,(candidate.xz+vec2(683.,714.))/vec2(1024.,1280.)).a*42.5;
                 if(candidate.y>0. && candidate.y<y) hit-=delta;
                 delta*=.5;
             }
@@ -4923,12 +5259,13 @@ const motorSpec=()=>auto.id===BUS_ID?busSpec:models[auto.id]
 const busLines=[
  {num:'12',name:'Через центр',fare:3900,stops:[7,0,1,3,28],tint:0x009b94},
  {num:'24',name:'Вдоль реки',fare:5900,stops:[17,24,18,8,3,10,26],tint:0xd54d28},
- {num:'51',name:'К озеру',fare:7800,stops:[6,2,12,13,21,22,20],tint:0x3271c1}
+ {num:'51',name:'К озеру',fare:7800,stops:[6,2,12,13,21,22,20],tint:0x3271c1},
+ {num:'68',name:'Запад — Север',fare:9600,stops:[11,29,30,31,32,33,34,37,40],tint:0x6854bb}
 ]
 const busDepot={x:-179,z:-114}
 account.bus??={runs:0,income:0,people:0}
 paths.bus='<rect x="4" y="2" width="16" height="17" rx="3"/><path d="M4 12h16M4 6h16M7 15h1m8 0h1M7 19v3m10-3v3"/>'
-spots.push({id:'bus',...busDepot,yaw:pi/2,icon:'bus',name:'Автобус',place:'Северный автопарк',color:'#69ded0',act:'Выбрать линию',info:'Веди городской автобус. Останавливайся у каждой метки и открывай двери. Оплата после конечной.',pay:'3 900–7 800 ₽ + премия'})
+spots.push({id:'bus',...busDepot,yaw:pi/2,icon:'bus',name:'Автобус',place:'Северный автопарк',color:'#69ded0',act:'Выбрать линию',info:'Веди городской автобус. Останавливайся у каждой метки и открывай двери. Оплата после конечной.',pay:'3 900–9 600 ₽ + премия'})
 const busFleet=[]
 function depotStand(s){
     const g=group(s,busDepot.x,.108,busDepot.z,-pi/2)
@@ -5121,7 +5458,7 @@ function endBus(done){
     task=null;markTask();unseat();clearControls()
     for(let d of [2.4,-2.4,1.4,-1.4]){
         const x=walker.x+cos(walker.yaw)*d,z=walker.z+sin(walker.yaw)*d
-        if(!blockedCity(x,z,.29)&&!courier.driverNear(x,z)){walker.x=x;walker.z=z;break}
+        if(!blockedCity(x,z,.29)&&!boulevard.userData.impacts.onFoot(x,z,.29)&&!courier.driverNear(x,z)){walker.x=x;walker.z=z;break}
     }
     closeMenu()
     if(!done){notify('Рейс отменён');return}
@@ -5137,7 +5474,7 @@ function endBus(done){
 function busCommand(code){
     if(!['home','street'].includes(mode))return false
     if(code==='busWork')busMenu()
-    else if(/^lineBus[012]$/.test(code))runBus(+code.slice(-1))
+    else if(/^lineBus[0123]$/.test(code))runBus(+code.slice(-1))
     else if(task?.id===4&&code==='cancelTask')endBus(false)
     else return false
     return true
@@ -6719,9 +7056,8 @@ function sadovayaBlock(){
                 ball(t,[0xef8d34,0xd6445a,0xf5c1a6][b],u,1.066,v,.204,.174,.198,0)
             }
         }
-        bench(a,-k*7.921,-n*1.566,-k*pi/2);solid(a,-k*7.921,-n*1.566,.741,2.14)
+        bench(a,-k*7.921,-n*1.566,-k*pi/2)
         streetLamp(a,-k*8.116,-n*3.823,k*pi/2)
-        solid(a,-k*8.116,-n*3.823,.265,.265)
         for(let i=0;i<9;i++){
             const x=k*(rand()*12-5),z=n*(rand()*7)
             ball(a,i%2?0x5d7b42:0x84a32d,x,.317,z,.719,.557,.584,0)
@@ -6844,7 +7180,6 @@ function commercial(i,j,index){
             tree(side,k*11,19.386,.973+rand()*.377,index%4===0)
             solid(side,k*11,19.386,.53,.53)
             bench(side,k*6.765,19.474)
-            solid(side,k*6.765,19.474,2.06,.689)
         }
         box(side,pick([0x9c4349,0x116663,0x968749],index),0,3.061,w/2+.983,12,.44,2.115)
         label(side,({'96,-32':'АВТОСАЛОН','-96,32':'КЛЮЧИ  •  НЕДВИЖИМОСТЬ','32,32':'ДО ДВЕРИ','32,-32':'АВТОБАЗА'})[[i,j]]||pick(businesses,index),0,3.308,w/2+2.068,8.48,1.187,'#23384a','#fff2c6')
@@ -6907,19 +7242,20 @@ function fadeCityCar(driver,enabled){
 }
 function instantiateCars(){
     const loop=ringTraffic(),circuits=trafficLoops()
-    for(let i=0;i<50;i++){
+    for(let i=0;i<82;i++){
         const type=pick(['Sedan','SUV','Sedan','Van','SUV'],i),a=group(world)
         const tint=pick([0xe0942e,0x43728d,0xc6382e,0xffdba5,0xaab5bd,0x403f58,0xdf753a],i)
         const van=type==='Van',car=movingCar(a,type,tint)
-        if(i>=45){
-            drivers.push({o:a,type,tint,car,path:loop,sign:-1,cx:0,cz:0,d:(i-45+.37)/5,len:loop.getLength(),speed:8.25,half:van?2.894:2.246})
+        if(i>=77){
+            drivers.push({o:a,type,tint,car,path:loop,sign:-1,cx:0,cz:0,d:(i-77+.37)/5,len:loop.getLength(),speed:8.25,half:van?2.894:2.246})
             continue
         }
-        const id=i%circuits.length,path=circuits[id],count=ceil((45-id)/circuits.length)
+        const id=i%circuits.length,path=circuits[id],count=ceil((77-id)/circuits.length)
         drivers.push({o:a,type,tint,car,path,sign:-1,cx:0,cz:0,d:(floor(i/circuits.length)+.163+id*.41)%count/count,len:path.getLength(),speed:id<4?6.1:id===7?10.3:8.1,half:van?2.894:2.246})
     }
 }
 function trafficTick(dt){
+    world.userData.impacts?.tick(dt)
     districtTick(player)
     const p=player
     for(const a of drivers){
@@ -7008,21 +7344,25 @@ function displayPerson(i){
 }
 function extensions(){
     const templates=new Map(),field=group(world)
-    box(field,0x829662,0,-.52,0,1500,.55,1500)
-    box(field,0x49859a,471,-.166,0,402,.125,1210)
-    for(let i=-21;i<=16;i++){
+    box(field,0x829662,0,-.52,0,2000,.55,2000)
+    box(field,0x49859a,471,-.166,-155,402,.125,1510)
+    for(let i=-41;i<=16;i++){
         box(field,iron,265,.602,i*16,.14,.12,16)
         for(let l=-1;l<=1;l++)box(field,iron,265,.27,i*16+l*5.333,.12,.87,.12)
         for(let j=0;j<5;j++)box(field,0xe2cabc,276+rand()*83,-.081,i*16+rand()*16,.7+rand(),.014,1+rand()*5)
-        if(i%2===0)ball(field,0x7d8960,-369,2,i*18,53,18+rand()*32,51,1)
+        if(i%2===0)ball(field,0x7d8960,-682,2,i*18,53,18+rand()*32,51,1)
     }
-    for(let i=-19;i<=16;i+=2)ball(field,0x7c8257,i*18,-1,-385,45,20+rand()*34,49,1)
-    for(let k of [-1,1])for(let i=-19;i<17;i++){
+    for(let i=-37;i<=16;i+=2)ball(field,0x7c8257,i*18,-1,-710,45,20+rand()*34,49,1)
+    for(let k of [-1,1])for(let i=-38;i<17;i++){
         const x=i*16
         if(k>0&&[0,-12,12].includes(i))continue
-        box(field,0x8d9c7d,x,.06,k>0?264:-325,16.02,.139,6)
-        box(field,0x788087,x,.595,k>0?264:-325,16.1,.348,.22)
-        for(let j of [-1,1])box(field,0x485261,x+4*j,.32,k>0?264:-325,.16,.699,.17)
+        box(field,0x8d9c7d,x,.06,k>0?264:-650,16.02,.139,6)
+        box(field,0x788087,x,.595,k>0?264:-650,16.1,.348,.22)
+        for(let j of [-1,1])box(field,0x485261,x+4*j,.32,k>0?264:-650,.16,.699,.17)
+    }
+    for(let i=-40;i<=16;i++){
+        box(field,0x788087,-610,.595,i*16,.22,.348,16.1)
+        for(let j of [-1,1])box(field,0x485261,-610,.32,i*16+4*j,.16,.699,.17)
     }
     bake(field)
     function makeBlock(style){
@@ -7719,6 +8059,8 @@ function drive(dt){
     }else{
         let wallX=roadBarrier(x,p.z,.44)||blocked(x,p.z,walls,.437),wallZ=roadBarrier(p.x,z,.44)||blocked(p.x,z,walls,.437)
         if(!wallX&&!wallZ&&(blocked(x,z,walls,.437)||roadBarrier(x,z,.44)))wallX=wallZ=true
+        const strikes=world.userData.impacts.hit(p,wallX?p.x:x,wallZ?p.z:z,p.yaw,.39,.94,p.v)
+        if(strikes){impact(speed);p.v*=.69}
         if(!wallX)p.x=x
         if(!wallZ)p.z=z
         if(wallX||wallZ){
@@ -8011,7 +8353,7 @@ window.addEventListener('resize',()=>{if(job&&screen&&screen!=='loading')drawSce
 return {
   open(){resize();wakeSound();if(bus)bus.gain.value=profile.sound?.29:0;clearTrip();orderBoard()},
   frame:tick,
-  city(){if(!world)makeCity();world.userData.half=[310,508];return world},
+  city(){if(!world)makeCity();world.userData.half=[611,652];return world},
   sedan,
   recoat(car,m){car.shell.children[0].geometry=detailedCart(m.kind,m.color)},
   marketView(v){for(const a of drivers)if(Math.abs(a.o.position.x-v.x)<9&&Math.abs(a.o.position.z-v.z)<11)a.o.visible=false},
@@ -10743,6 +11085,7 @@ function clearControls(){
 }
 function resetLook(){Object.assign(look,{yaw:0,pitch:0,radius:14})}
 function beginDay(){
+    boulevard?.userData.impacts?.reset()
     mode='home';passed=false;viewId=0;run=null;minute=account.clock||0;beat=0;bobTimer=0
     clearControls();resetLook()
     if(!starterHome)starterHome=interior()
@@ -10828,7 +11171,7 @@ function walk(dt){
     function free(x,z){
         let [w,d]=s.userData.half
         if(mode==='home'&&!account.residence&&((installed(5)&&abs(x+1.721)<1.001&&z< -3.933)||(installed(7)&&x< -4.051&&abs(z+2.447)<1.02)))return false
-        if(mode==='street'&&(roadBarrier(x,z,.244)))return false
+        if(mode==='street')return !blockedCity(x,z,.244)&&!s.userData.impacts.onFoot(x,z,.23)
         return abs(x)<w-.389&&abs(z)<d-.416&&!(s.userData.walls||[]).some(([a,b,c,h])=>abs(a-x)<c+.229&&abs(b-z)<h+.229)
     }
     if(free(p.x+dx,p.z))p.x+=dx
@@ -10849,7 +11192,7 @@ function moveEye(){
     }else{
         w.position.set(p.x,.032+.025*sin(p.bob*2),p.z);w.rotation.y=-p.yaw
         let reach=2.83
-        if(mode==='street')for(let d=.4;d<reach;d+=.22)if(s.userData.walls.some(([x,z,a,b])=>abs(p.x-d*sin(p.yaw)-x)<a+.08&&abs(p.z+d*cos(p.yaw)-z)<b+.08)){reach=d-.22;break}
+        if(mode==='street')for(let d=.4;d<reach;d+=.22)if(s.userData.impacts.wall(p.x-d*sin(p.yaw),p.z+d*cos(p.yaw),.08)){reach=d-.22;break}
         const [width,depth]=s.userData.half
         eye.position.set(clip(p.x-reach*sin(p.yaw),.4-width,width-.4),2.286,clip(p.z+reach*cos(p.yaw),.4-depth,depth-.39))
         eye.lookAt(p.x+sin(p.yaw)*1.466,1.222+p.pitch*2.4,p.z-cos(p.yaw)*1.466)
