@@ -295,7 +295,23 @@ function streetMaterial(asset){
         m.customProgramCacheKey=()=>'canopyV2'
         return m
     }
-    return new T.MeshPhongMaterial({vertexColors:true,shininess:kind==='bark'?4:29,specular:kind==='bark'?0x14100e:0x30373f})
+    const m=new T.MeshPhongMaterial({vertexColors:true,shininess:kind==='bark'?4:29,specular:kind==='bark'?0x14100e:0x30373f})
+    if(kind==='bark'){
+        m.customProgramCacheKey=()=>'city-bark14'
+        m.onBeforeCompile=shader=>{
+            surfaceMaps(shader)
+            shader.vertexShader='varying vec3 trunk;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntrunk=position;')
+            shader.fragmentShader='varying vec3 trunk;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+                vec2 skin=vec2(atan(trunk.x,trunk.z)*.31831,trunk.y*.32);
+                vec4 ridges=texture2D(relief,skin);
+                vec4 pores=texture2D(relief,skin*vec2(2.,2.74));
+                float splits=.38+.66*ridges.r+.35*pores.g+.25*ridges.b;
+                outgoingLight*=mix(.48,1.,smoothstep(.0,1.34,trunk.y))*splits;
+                outgoingLight+=vec3(.039,.024,.014)*pow(ridges.r,3.);
+                #include <opaque_fragment>`)
+        }
+    }
+    return m
 }
 function haloTexture(){
     return canvasMat(128,128,c=>{
@@ -315,6 +331,7 @@ function dressBoulevard(s){
             entries.push([data[0],data[1],m.clone()])
         }
     })
+    bakeStreetLight(entries)
     const lamps=signLamps.slice(),fragile=[],custom=new Map()
     const crossing=new T.Group()
     tube(crossing,0x354956,0,1.457,0,.053,2.927)
@@ -331,7 +348,9 @@ function dressBoulevard(s){
     const lightColor=0xffdda4
     for(const [id,tint,mat] of entries){
         mat.decompose(a,v,k)
-        if(id==='tree'){
+        if(id==='hedge'){
+            push('leaves',mat,tint,0,85)
+        }else if(id==='tree'){
             for(let far of [false,true]){
                 const suffix=far?'Far':'',nearD=far?56:0,maxD=far?225:56
                 push('trunk'+suffix,mat,0xffffff,nearD,maxD)
@@ -374,6 +393,7 @@ function dressBoulevard(s){
     s.userData.impacts=streetImpacts(s,fragile,geo.attributes.scale0)
     const view=new T.Frustum(),vp=new T.Matrix4(),sphere=new T.Sphere()
     s.onBeforeRender=(renderer,scene,camera)=>{
+        s.userData.updateRoads(camera.position)
         s.userData.reflections()
         halo.material.uniforms.pixelH.value=renderer.domElement.height
         view.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
@@ -394,6 +414,230 @@ function dressBoulevard(s){
             if(count){b.mesh.instanceMatrix.needsUpdate=true;b.mesh.instanceColor.needsUpdate=true}
         }
     }
+}
+
+// Tileable relief shared by tarmac, masonry, concrete, grass and bodywork.
+// R = aggregate, G = slope into the light, B = stains, A = individual grass blades.
+let relief14
+function surfaceRelief(){
+    if(relief14)return relief14
+    let seed=81221
+    function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+    const N=512,count=N*N,values=new Uint8Array(count*4),stone=new Float32Array(count),soil=new Float32Array(count),blades=new Float32Array(count)
+    function addLayer(a,res,amount){
+        const nodes=new Float32Array(res*res)
+        for(let i=0;i<nodes.length;i++)nodes[i]=amount*(random()-.5)
+        for(let y=0;y<N;y++){
+            const t=y*res/N,v=t|0,row=res*v,next=res*((v+1)%res)
+            for(let x=0;x<N;x++){
+                const u=x*res/N,l=u|0,r=(l+1)%res
+                a[x+N*y]+=mix(mix(nodes[row+l],nodes[row+r],u-l),mix(nodes[next+l],nodes[next+r],u-l),t-v)
+            }
+        }
+    }
+    for(const [res,k] of [[4,.43],[8,.38],[16,.24],[32,.19],[64,.16],[128,.12]])addLayer(soil,res,k)
+    for(const [res,k] of [[16,.14],[64,.21],[128,.33],[256,.31]])addLayer(stone,res,k)
+    for(let i=0;i<count;i++){
+        stone[i]+=(random()-.5)*.24
+        blades[i]=.29+.17*random()+soil[i]*.32
+    }
+    // Brush marks wrap at all four edges. The seed is local so world generation stays fixed.
+    for(let j=0;j<39000;j++){
+        const x=random()*N,y=random()*N,dx=random()*1.46-.61,dy=.5+random()*.62,l=2+random()*6,k=(random()-.26)*.46
+        for(let i=0;i<l;i++){
+            const p=((y+i*dy)&511)*N+((x+dx*i)&511)
+            blades[p]+=k*(.54+i/l*.56)
+        }
+    }
+    for(let i=0;i<count;i++){
+        const a=stone[i],b=stone[(i+N)&(count-1)],c=stone[(i&~511)|((i+1)&511)]
+        values[i*4]=clip(128+248*a,0,255)
+        values[i*4+1]=clip(128+(a-b+.19*(a-c))*352,0,255)
+        values[i*4+2]=clip(128+255*soil[i],0,255)
+        values[i*4+3]=clip(255*blades[i],0,255)
+    }
+    const tex=relief14=new T.DataTexture(values,N,N,T.RGBAFormat)
+    tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter
+    tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.generateMipmaps=true;tex.anisotropy=2;tex.needsUpdate=true
+    return tex
+}
+// A single static light field covers both the centre and the outskirts. R = contact,
+// G = direct sunlight blocked by buildings, B = crowns. Coordinates match blockTexture.
+const streetLightField={value:null}
+function bakeStreetLight(entries){
+    const c=document.createElement('canvas'),g=c.getContext('2d',{alpha:false})
+    c.width=2048;c.height=2560
+    g.scale(2,2);g.translate(683,714);g.globalCompositeOperation='lighter'
+    const lots=cityBuildings.slice()
+    for(const v of holdings)if(!v.placeId)lots.push([v.x,v.bz+20,0,v.kind===2?9.6:v.kind===1?6.8:5.2,4.66,3.8])
+    lots.push([163,-284,0,5.2,4.66,3.8])
+    for(const x of [-71,-53,-36,38,57,79,99])lots.push([x,341,1,10,8,7])
+    for(const x of [-195,-171,-147])lots.push([x,389,0,10,8,7])
+    for(const x of [51,72,93,116])lots.push([x,498,2,10,8,7])
+    for(const [x,z,id,w,d,h] of lots){
+        const a=x-w/2,b=z-d/2,D=h*3.86,L=-D*.196
+        for(let i=0;i<4;i++){
+            const k=i*.41-.615
+            g.fillStyle='#003e00';g.beginPath();g.moveTo(a,b);g.lineTo(a+w,b);g.lineTo(a+w,b+d)
+            g.lineTo(a+w+L+k,b+d+D+k);g.lineTo(a+L+k,b+d+D+k);g.lineTo(a+L+k,b+D+k);g.fill()
+        }
+        for(const [r,m] of [[.33,91],[.69,57],[1.18,42],[2,31],[3.3,21],[4.75,11]]){
+            g.fillStyle='rgb('+m+',0,0)';g.beginPath();g.roundRect(a-r,b-r,w+r*2,d+r*2,r);g.fill()
+        }
+    }
+    const spot=(x,z,w,d,color,angle=0)=>{
+        g.fillStyle=color;g.beginPath();g.ellipse(x,z,w,d,angle,0,tau);g.fill()
+    }
+    for(const [id,,mat] of entries){
+        if(id!=='tree')continue
+        const e=mat.elements,s=hypot(e[4],e[5],e[6]),x=e[12],z=e[14]
+        for(let i=1;i<=5;i++)spot(x,z,s*i*.69,s*i*.62,'#310000')
+        const end=12.8*s
+        g.strokeStyle='#000086';g.lineWidth=.36*s;g.beginPath();g.moveTo(x,z);g.lineTo(x-.196*end,z+end);g.stroke()
+        for(let j=0;j<31;j++){
+            const t=j*2.39+x+z,delta=end+sin(t)*s*sqrt(j)*1.32
+            spot(x-.196*delta+cos(t)*sqrt(j)*s*.36,z+delta,s*.84,s*(1.64+.47*cos(j*2.5)),'#00003c',.196)
+        }
+    }
+    const t=streetLightField.value=new T.CanvasTexture(c)
+    t.flipY=false;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter
+    t.needsUpdate=true
+}
+const lightFieldShader=`
+    uniform sampler2D streetField;
+    uniform sampler2D relief;
+    vec3 pavementLight(vec2 xz, float breakup){
+        vec3 a=texture2D(streetField,(xz+vec2(683.,714.))/vec2(1024.,1280.)).rgb;
+        float shade=max(.84*a.g,clamp(a.b*(.85+1.66*breakup),0.,1.));
+        vec3 tint=mix(vec3(1.075,1.023,.967),vec3(.50,.575,.706),shade);
+        return tint*(1.-.72*a.r);
+    }`
+function surfaceMaps(shader){
+    shader.uniforms.streetField=streetLightField
+    shader.uniforms.relief={value:surfaceRelief()}
+    shader.fragmentShader=lightFieldShader+'\n'+shader.fragmentShader
+}
+// Lay out thin paint and kerbs in metres. Only the broad material masks use the street atlas.
+// All 192 roads share one indexed mesh and one material.
+function finishRoads(s){
+    const points=[],indices=[],coords=[],batches=[]
+    function quad(a,b,c,d,kind,u=0,v=0,y=.014){
+        const id=points.length/3
+        for(const [p,h] of [[a,u],[b,u],[c,v],[d,v]]){
+            points.push(p[0],p[2]??y,p[1]);coords.push(h,kind)
+        }
+        indices.push(id,id+1,id+2,id+2,id+1,id+3)
+    }
+    for(const r of metro.roads){
+        if(r.zone)continue
+        batches.push({start:indices.length,road:r})
+        const line=r.line,w=r.width
+        let travel=0
+        const borders=[]
+        for(let i=0;i<line.length;i++){
+            const p=line[i],a=line[max(0,i-1)],b=line[min(line.length-1,i+1)],len=dist(a,b)
+            const x=(a.z-b.z)/len,z=(b.x-a.x)/len
+            const edge=(k,h)=>[p.x+x*k,p.z+z*k,h]
+            const vals=[-1,1].map(k=>{
+                const q=edge(k*(w+.07))
+                const v=metro.project({x:q[0],z:q[1]})
+                return v.d>=v.seg.rd.width-.11
+            })
+            borders.push({edge,vals})
+            if(i===0)continue
+            const prev=borders[i-1],len2=dist(line[i-1],p),t=travel+len2
+            if(!r.ring&&travel>10.9&&t<r.length-10.9&&line.length>=10){
+                quad(prev.edge(-.103),prev.edge(.103),edge(-.103),edge(.103),1,travel,t)
+            }
+            if(!r.ring)for(let k of [-1,1]){
+                const n=k===1?1:0
+                if(!vals[n]||!prev.vals[n])continue
+                const join=(x,y,b,h,kind)=>quad(prev.edge(x*k,y),prev.edge(b*k,h),edge(x*k,y),edge(b*k,h),kind,travel,t)
+                join(w-.37,.013,w-.241,.013,2)
+                join(w-.037,.004,w+.015,.078,3)
+                join(w+.015,.078,w+.206,.078,4)
+                join(w+.206,.078,w+.255,.002,3)
+            }
+            travel=t
+        }
+        if(r.ring||r.length<37)continue
+        for(const rev of [false,true]){
+            const a=line[rev?line.length-1:0],b=line[rev?line.length-4:3]
+            if(a.z>251||a.touch.length<2)continue
+            const ring=a.touch.some(([s])=>s.ring)
+            if(!ring&&a.touch.length===2&&r.id%3)continue
+            const dx=(b.x-a.x)/dist(a,b),dz=(b.z-a.z)/dist(a,b)
+            const pt=(t,k)=>[a.x+dx*t-dz*k,a.z+dz*t+dx*k]
+            const rect=(x,z,u,v)=>quad(pt(x,z),pt(x,z+v),pt(x+u,z),pt(x+u,z+v),0)
+            if(ring||w>5.6||abs(a.x)+abs(a.z)<143){
+                for(let k=-4;k<=4;k++)rect(8.43,k*(w-.51)/4-.266,2.38,.544)
+            }
+            rect(11.9,-w+.81,.367,w-1.026)
+            if(r.length>47){
+                const y=-w*.49
+                rect(15.71,y-.153,3.11,.306)
+                quad(pt(13.87,y),pt(13.87,y),pt(16.37,y-.723),pt(16.37,y+.723),0)
+            }
+        }
+    }
+    const geo=new T.BufferGeometry()
+    geo.setAttribute('position',new T.Float32BufferAttribute(points,3))
+    geo.setAttribute('uv',new T.Float32BufferAttribute(coords,2))
+    // Roads are contiguous in the index stream. Refresh only after moving a block.
+    const all=new Uint32Array(indices),active=new T.BufferAttribute(new Uint32Array(all.length),1)
+    geo.setIndex(active.setUsage(T.DynamicDrawUsage));geo.computeBoundingSphere()
+    let lastX=Infinity,lastZ=Infinity
+    s.userData.updateRoads=p=>{
+        if(abs(lastX-p.x)<27&&abs(lastZ-p.z)<27)return
+        lastX=p.x;lastZ=p.z
+        let n=0
+        for(let i=0;i<batches.length;i++){
+            const {start,road:r}=batches[i]
+            if(p.x<r.x0-204||p.x>r.x1+204||p.z<r.z0-204||p.z>r.z1+204)continue
+            const stop=batches[i+1]?.start??all.length
+            active.array.set(all.subarray(start,stop),n)
+            n+=stop-start
+        }
+        geo.setDrawRange(0,n)
+        if(n){
+            active.clearUpdateRanges();active.addUpdateRange(0,n);active.needsUpdate=true
+        }
+    }
+    const m=new T.ShaderMaterial({
+        uniforms:{streetField:streetLightField,relief:{value:surfaceRelief()}},
+        side:T.DoubleSide,
+        vertexShader:`varying vec3 P;varying vec2 lane;
+        void main(){P=position;lane=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader:lightFieldShader+`
+        varying vec3 P;varying vec2 lane;
+        void main(){
+            float d=distance(cameraPosition,P);
+            if(d>164.)discard;
+            if(lane.y>.5&&lane.y<1.5&&mod(lane.x,6.94)>3.56)discard;
+            vec4 fleck=texture2D(relief,P.xz*.78);
+            vec4 dust=texture2D(relief,P.xz*.17);
+            vec3 c;
+            if(lane.y<2.5){
+                float wear=fleck.r+.36*(dust.b-.5);
+                if(wear<.28)discard;
+                c=lane.y>1.5?vec3(.69,.434,.087):vec3(.649,.639,.592);
+                c*=.43+.64*smoothstep(.22,.62,wear);
+            }else{
+                float along=lane.x*.94;
+                float gap=abs(fract(along)-.5);
+                float df=min(.15,fwidth(along));
+                float line=1.-smoothstep(.007,.021+df,gap);
+                c=vec3(.323,.306,.283)*(lane.y>3.5?1.:.45);
+                c*=.86+fract(floor(along+.5)*.381966)*.24;
+                c*=1.-line*(1.-smoothstep(.01,.17,df))*.81;
+            }
+            c*=(.73+.33*fleck.g+.21*dust.r)*pavementLight(P.xz,dust.g-.5);
+            c=mix(c,vec3(.746,.514,.369),1.-exp(-.000041*d*d));
+            gl_FragColor=vec4(c,1.);
+            #include <colorspace_fragment>
+        }`
+    })
+    const lanes=new T.Mesh(geo,m);lanes.frustumCulled=false;s.add(lanes)
 }
 
 // Split the original Blender mesh once. Keep its bevels, normals and wood colours.
@@ -748,7 +992,7 @@ function goldenHour(s){
     const a=sun.shadow.camera
     Object.assign(a,{left:-118,right:118,top:118,bottom:-118,near:1,far:420})
     a.updateProjectionMatrix();sun.shadow.normalBias=.068;sun.shadow.bias=-.00015
-    s.fog=new T.FogExp2(0xe1bda4,.0064)
+    s.fog=new T.FogExp2(0xe3c4ad,.00545)
     return new T.ShaderMaterial({
         uniforms:{panorama:{value:districtMap('skydome')},solar:{value:sunVector}},
         side:T.BackSide,depthWrite:false,
@@ -768,6 +1012,7 @@ function goldenHour(s){
 // Street-space pattern, road wear and the reflection of the opposing row of façades.
 // No auxiliary camera, ray marching or full-screen postprocessing pass.
 function asphalt(s){
+    finishRoads(s)
     const cityPlan=streetAtlas(),material=new T.MeshLambertMaterial({color:0x555966})
     const vehicle=new T.Vector4(1e4,1e4,1,0),spec=new T.Vector3(),bodyColor=new T.Color()
     s.userData.reflections=()=>{
@@ -784,24 +1029,27 @@ function asphalt(s){
         carSize.value.set(model.w,model.d,auto.id===BUS_ID?3.04:model.h?model.h:auto.id===2?2.36:auto.id>=4?1.19:auto.id===1?1.82:1.492)
     }
     material.onBeforeCompile=shader=>{
+        surfaceMaps(shader)
         shader.uniforms.vehicle={value:vehicle}
         shader.uniforms.specs={value:spec}
         shader.uniforms.enamel={value:bodyColor}
+        shader.uniforms.streetMass={value:blockTexture()}
         shader.uniforms.survey={value:cityPlan}
         shader.uniforms.paver={value:districtMap('pavers')}
         shader.uniforms.streetNoise={value:districtMap('asphalt')}
         shader.uniforms.solar={value:sunVector}
         shader.vertexShader='varying vec3 place;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nplace=(modelMatrix*vec4(position,1.)).xyz;')
-        shader.fragmentShader='varying vec3 place;uniform vec4 vehicle;uniform vec3 specs,enamel;uniform sampler2D survey,paver,streetNoise;uniform vec3 solar;\n'+shader.fragmentShader
+        shader.fragmentShader='varying vec3 place;uniform vec4 vehicle;uniform vec3 specs,enamel;uniform sampler2D streetMass,survey,paver,streetNoise;uniform vec3 solar;\n'+shader.fragmentShader
         .replace('#include <opaque_fragment>',`
             vec2 world=place.xz;
             vec3 eyeRay=normalize(place-cameraPosition);
             float eyeD=length(place-cameraPosition);
             vec3 mask=texture2D(survey,(world+vec2(626.,664.))/vec2(910.,-925.)+vec2(0.,1.)).rgb;
             float strip=mask.r;
-            float road=smoothstep(.552,.671,strip);
-            float stripe=max(mask.g,mask.b);
-            float side=mask.b;
+            float road=smoothstep(.49,.65,strip);
+            vec4 grit=texture2D(relief,world*.832);
+            vec4 stones=texture2D(relief,world*.216);
+            vec3 shade=pavementLight(world,stones.r-.5);
             float crossOffset=abs(.99-strip)*17.46;
             float tracks=1.-smoothstep(.0,.75,abs(abs(crossOffset-2.63)-.812));
             float gutter=smoothstep(4.21,6.,crossOffset);
@@ -811,15 +1059,15 @@ function asphalt(s){
             float course=surface.r-.5;
             float grain=fine.b-.5;
             float ripples=course*.62+grain*.39;
-            float water=smoothstep(.44,.67,pool.g*.585+surface.g*.415+gutter*.174+course*.17+.042*tracks);
-            float wear=smoothstep(.145,.415,surface.r+grain*.6-tracks*.108);
-            float paint=stripe*mix(.28,1.,wear);
+            float water=smoothstep(.524,.641,pool.g*.565+surface.g*.435+gutter*.113+course*.089+.036*tracks+.132*(stones.b-.5));
             vec3 base=outgoingLight*vec3(.813,.85,.835);
             base*=clamp(.992+course*1.67+grain*.99+.54*(pool.r-.5)-.28*tracks-.451*gutter,.25,1.7);
-            base*=1.-water*.345;
-            vec3 ink=outgoingLight*mix(vec3(6.7,6.14,5.66),vec3(7.48,4.78,1.586),side);
-            base=mix(base,ink*(.9+.3*grain+.457*course),paint*.91);
-            vec3 refl=vec3(eyeRay.x,-eyeRay.y,eyeRay.z);
+            float reliefLight=.64+.46*grit.g+.26*stones.r;
+            base*=reliefLight*(1.-water*.435);
+            base*=mix(vec3(.91,.929,1.),vec3(1.134,1.054,.926),stones.b);
+            base*=1.-.145*tracks;
+            vec3 normalRoad=normalize(vec3(grit.g-.5,15.+water*19.,stones.g-.5));
+            vec3 refl=reflect(eyeRay,normalRoad);
             float grazing=pow(max(0.,1.-refl.y),3.);
             float v=clamp(refl.y+ripples*.046+(.5-surface.g)*.125,0.,1.);
             vec2 hit=world+refl.xz*(22.+grain*3.);
@@ -828,8 +1076,11 @@ function asphalt(s){
             float wall=(1.-smoothstep(12.,20.,hitY))*smoothstep(.16,.27,abs(sin(hitX*.084)));
             float windowRow=abs(mod(hitY,3.2)-1.61);
             float panes=(1.-smoothstep(.93,1.36,windowRow))*(1.-smoothstep(1.04,1.641,abs(mod(hitX,3.5)-1.75)));
-            vec3 reflected=mix(vec3(.447,.467,.498),vec3(.168,.247,.39),v);
-            vec3 building=vec3(.064,.062,.074)+panes*mix(vec3(.094,.112,.156),vec3(.46,.238,.084),1.-smoothstep(1.66,4.,hitY));
+            vec3 reflected=mix(vec3(.465,.494,.542),vec3(.17,.254,.41),v);
+            vec4 mass=texture2D(streetMass,(hit+vec2(683.,714.))/vec2(1024.,1280.));
+            wall=smoothstep(hitY-.28,hitY+.28,mass.a*42.5)*step(.01,mass.a);
+            vec3 building=mix(mass.rgb*mass.rgb*.61,vec3(.058,.096,.143),panes);
+            building+=panes*vec3(.44,.242,.067)*(1.-smoothstep(1.66,4.,hitY));
             reflected=mix(reflected,building,wall);
             float highlight=max(0.,dot(refl,solar));
             float streak=abs(eyeRay.x*solar.z-eyeRay.z*solar.x+ripples*.044);
@@ -839,9 +1090,12 @@ function asphalt(s){
             float h=5.21/max(.039,v);
             vec2 gleam=world+refl.xz*h;
             lamp=vec3(1.,.608,.248)*pow(max(0.,cos((gleam.x+gleam.y)*.229)),90.)*.47*smoothstep(1.,5.,crossOffset);
-            float fresnel=(.026+.163*grazing)*(.19+.686*water+.18*surface.g)*(1.-paint*.743)*.947;
+            float fresnel=(.035+.242*grazing)*(.12+.899*water+.11*surface.g);
             fresnel*=1.-.32*smoothstep(25.,83.,eyeD);
-            float scatter=clamp(.994+course*2.18+grain*1.042,.05,1.66);
+            float scatter=clamp(.955+course*1.14+grain*.66+.5*(grit.g-.5),.05,1.57);
+            base*=shade;
+            sparkle*=shade.r;
+            reflected*=mix(.67,1.,shade.r);
             base+=reflected*fresnel*scatter+lamp*(.094+.407*water)*scatter;
             base+=vec3(1.,.58,.27)*sparkle*scatter*(.086+.12*water);
             vec2 ctr=world-vehicle.xy;
@@ -857,15 +1111,26 @@ function asphalt(s){
                 base+=scatter*(water+.262)*(vec3(.871,.024,.002)*lamps*specs.z+
                        vec3(.481,.478,.4)*spotLight+enamel*skirt*.09);
             }
-            vec2 paving=texture2D(paver,world*.238).rg;
-            vec3 sidewalk=outgoingLight*vec3(5.76,4.87,3.56)*max(.18,paving.r)*(.64+.61*pool.g);
-            sidewalk*=mix(.65,1.42,smoothstep(.232,.538,strip));
-            vec3 green=outgoingLight*mix(vec3(.98,1.37,.281),vec3(2.07,2.38,.593),smoothstep(.17,.79,pool.r))*max(.36,surface.r+fine.g);
+            vec2 pv=world*.298;
+            float paving=texture2D(paver,pv).r;
+            vec2 tiles=pv*vec2(4.,8.);
+            tiles.x+=.5*mod(floor(tiles.y),2.);
+            vec2 border=abs(fract(tiles)-.5);
+            float joint=min(.5-border.y,(.5-border.x)*2.);
+            float width=min(.2,fwidth(tiles.y));
+            float bevel=(1.-smoothstep(.006,.034+width,joint))*(1.-smoothstep(.025,.16,width));
+            vec3 sidewalk=outgoingLight*vec3(5.36,4.83,4.07)*max(.13,paving)*(.79+.39*pool.g);
+            sidewalk*=mix(.63,1.35,smoothstep(.232,.538,strip))*(1.-bevel*.55)*reliefLight;
+            sidewalk+=.02*water*grazing;
+            vec3 green=outgoingLight*mix(vec3(.57,1.01,.209),vec3(2.28,2.68,.73),smoothstep(.18,.84,stones.b+.47*(pool.g-.5)));
+            green*=max(.31,grit.a*1.48+stones.a*.68)*(.59+surface.r);
+            green*=mix(vec3(.854,.825,.753),vec3(1.),smoothstep(.04,.18,abs(strip-.12)));
+            sidewalk*=shade;green*=shade;
             vec3 edge=mix(green,sidewalk,smoothstep(.061,.239,strip));
             outgoingLight=mix(edge,base,road);
             #include <opaque_fragment>`)
     }
-    material.customProgramCacheKey=()=>'city-asphalt-v11'
+    material.customProgramCacheKey=()=>'city-asphalt-v14'
     const ground=face(s,material,-178,.00048,-201.5,896,925,0,-pi/2)
     ground.castShadow=false;ground.receiveShadow=true
 }
@@ -997,6 +1262,7 @@ function lightRoom(s,root,theme){
     root.children.forEach(o=>{if(o.isMesh&&o.material.vertexColors&&!o.material.isMeshBasicMaterial)o.material=surface})
     surface.customProgramCacheKey=()=>'painted-room-'+theme
     surface.onBeforeCompile=shader=>{
+        surfaceMaps(shader)
         shader.uniforms.fibres={value:districtMap('grain')}
         shader.vertexShader='varying vec3 solidP;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nsolidP=(modelMatrix*vec4(position,1.)).xyz;')
         shader.fragmentShader='varying vec3 solidP;uniform sampler2D fibres;\n'+shader.fragmentShader
@@ -1013,8 +1279,11 @@ function lightRoom(s,root,theme){
             float cove=smoothstep(.01,.41,min(p.y,3.417-p.y));
             float corner=min(5.52-abs(p.x),5.03-abs(p.z));
             float ao=(.67+.33*cove)*(.731+.269*smoothstep(-.012,.63,corner));
-            vec2 weave=fract(uv*315.);
-            textureFactor*=1.+fabric*.084*(weave.x+weave.y-1.);
+            vec4 micro=texture2D(relief,uv*1.53);
+            vec2 weave=uv*162.;
+            float visibility=1.-smoothstep(.23,.72,max(fwidth(weave.x),fwidth(weave.y)));
+            textureFactor*=1.+(.069+.111*fabric)*(micro.g-.5)+.113*(micro.b-.5);
+            textureFactor+=visibility*fabric*.085*cos(weave.x*6.28)*sin(weave.y*6.28);
             vec3 light=outgoingLight*textureFactor*(.18+ao);
             float sunset=1.-smoothstep(.62,2.4,abs(p.x+3.46-.285*p.z));
             light+=vec3(.75,.37,.11)*base*sunset*(.46+.33*n.y);
@@ -1286,7 +1555,8 @@ function bench(g,x,z,r=0){
 // One shared texture for the whole street. Each pane selects a cell via UVs before batching.
 const glazing=[],masonry=new Map()
 function makeGlass(){
-    const atlas=canvasMat(1024,1024,c=>{
+    const atlas=canvasMat(1536,1536,c=>{
+        c.scale(1.5,1.5)
         const rect=(color,...args)=>{c.fillStyle=color;c.fillRect(...args)}
         const ramp=(a,b)=>{let g=c.createLinearGradient(0,0,0,256);g.addColorStop(0,a);g.addColorStop(1,b);return g}
         for(let i=0;i<16;i++){
@@ -1360,6 +1630,18 @@ function makeGlass(){
                     c.ellipse(px+9*n,192+4*abs(n),8,24,.51*n,0,tau);c.fill()
                 }
             }
+            const shade=c.createLinearGradient(0,0,256,0)
+            for(const [x,col] of [[0,'#1c1824ab'],[.11,'#211d3022'],[.57,'#1c182400'],[.91,'#2d282526'],[1,'#231e35b8']])shade.addColorStop(x,col)
+            rect(shade,0,0,256,256)
+            if(!shop&&i%3===1){
+                for(let j=0;j<20;j++){
+                    const y=10+j*6.4
+                    rect(light?'#61433080':'#08203568',9,y,238,3.8)
+                    rect('#e7d5ad42',9,y,238,1)
+                }
+                for(let x of [36,220])rect('#111e2c99',x,6,1,137)
+                rect('#182b39c4',9,135,238,4)
+            }
             // Reflections of the opposite skyline and a narrow highlight along the glazing.
             rect(light?'#ffc68c2b':ramp('#87b4d35c','#ffbe9463'),0,0,256,256)
             for(let n=0;n<7;n++)rect(light?'#48212f27':'#14293d95',n*43,132+(n*33+i*7)%65,43,142)
@@ -1370,7 +1652,7 @@ function makeGlass(){
             c.restore()
         }
     })
-    reflectExterior(atlas)
+    reflectExterior(atlas,'window')
     for(let i=0;i<16;i++){
         const geo=panel.clone(),a=geo.attributes.uv
         for(let n=0;n<4;n++)a.setXY(n,(i%4+.009+.982*a.getX(n))/4,(3-Math.floor(i/4)+.009+.982*a.getY(n))/4)
@@ -1391,13 +1673,16 @@ function cladding(p,color,w,h,z,brick=false,x=0,y=h/2){
             c.fillStyle='#'+color.toString(16).padStart(6,'0');c.fillRect(0,0,512,512)
             const dx=brick?32:128,dy=brick?12.8:64
             for(let v=0;v<512;v+=dy)for(let u=brick&&Math.round(v/dy)%2?-16:0;u<512;u+=dx){
-                c.fillStyle='rgba(55,23,13,'+noise()*(brick?.235:.1)+')';c.fillRect(u,v,dx,dy)
-                c.fillStyle=brick?'#dfcdb973':'#0e293848';c.fillRect(u,v,dx,1.64);c.fillRect(u,v,1.69,dy)
+                c.fillStyle='rgba(55,23,13,'+noise()*(brick?.336:.136)+')';c.fillRect(u,v,dx,dy)
+                c.fillStyle=brick?'#f4ddbc91':'#0f223577';c.fillRect(u,v,dx,1.64);c.fillRect(u,v,1.69,dy)
                 if(brick)for(let j=0;j<7;j++){
                     c.fillStyle=j%2?'#36231b24':'#ecd9981f';c.fillRect(u+noise()*dx,v+2+noise()*(dy-3),1+noise()*4,1+noise())
                 }
                 c.fillStyle=brick?'#532e2646':'#fff9cf60';c.fillRect(u,v+2,dx,1)
-                if(!brick)for(let k of [6,dx-6])c.fillRect(u+k,v+7,2,2)
+                if(!brick)for(let k of [6,dx-6])for(let t of [6,dy-6]){
+                    c.fillStyle='#18273a9c';c.fillRect(u+k,v+t,2.3,2.3)
+                    c.fillStyle='#ffffe699';c.fillRect(u+k+.25,v+t+1.42,1.87,.94)
+                }
             }
             for(let i=0;i<176;i++){
                 c.fillStyle=i%2?'#e4d7b50b':'#261f1310'
@@ -4457,6 +4742,7 @@ function southSurface(s){
     mask.colorSpace=T.NoColorSpace
     const m=new T.MeshLambertMaterial({color:0xffffff})
     m.onBeforeCompile=shader=>{
+        surfaceMaps(shader)
         shader.uniforms.painting={value:mask}
         shader.uniforms.stone={value:districtMap('asphalt')}
         shader.vertexShader='varying vec3 venue;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvenue=(modelMatrix*vec4(position,1.)).xyz;')
@@ -4473,7 +4759,9 @@ function southSurface(s){
             vec3 albedo=mix(stoneColor,vec3(.075,.085,.107),road);
             albedo=mix(albedo,mix(vec3(.76,.67,.55),vec3(.84,.512,.094),info.b),max(info.b,info.g)*.86);
             float light=max(.31,grain.r*1.53+fine.r*.63+wide.g*.38-.21);
-            outgoingLight*=albedo*light;
+            vec4 grit=texture2D(relief,pos*.83);
+            albedo*=mix(.49+grit.a*1.17,.73+grit.g*.54,road);
+            outgoingLight*=albedo*light*pavementLight(pos,grain.r-.5);
             vec3 dir=normalize(venue-cameraPosition);
             float sky=pow(max(0.,1.+dir.y),4.);
             float shine=pow(max(0.,dot(dir,normalize(vec3(.196,-.207,-1.)))),27.);
@@ -5074,8 +5362,7 @@ for(const stop of cabStops){
     if(stop[1]<=260)[stop[0],stop[1]]=laneStop(stop[0],stop[1])
 }
 
-// Orthographic paint atlas in metres. The red channel stores the material band
-// and distance from the kerb, green and blue encode lane markings.
+// Material and kerb distances. Paint is batched separately in finishRoads.
 function streetAtlas(){
     const tex=canvasMat(4004,4070,g=>{
         g.scale(4.4,4.4);g.translate(626,664)
@@ -5099,42 +5386,6 @@ function streetAtlas(){
         stroke(1.13,'#420000');stroke(.86,'#580000');stroke(.36,'#370000')
         stroke(.255,'#890000');stroke(0,'#540000')
         for(let i=0;i<13;i++)stroke(-.12-.45*i,'rgb('+(177+i*6)+',0,0)')
-        // Paint a continuous shoulder only around the outside of the road union.
-        g.globalCompositeOperation='lighten'
-        stroke(-.32,'#0000f9')
-        g.globalCompositeOperation='source-over'
-        for(let i=0;i<13;i++)stroke(-.51-.45*i,'rgb('+(180+i*6)+',0,0)')
-        g.lineCap='butt'
-        for(const r of list){
-            if(r.ring)continue
-            const a=r.line
-            g.strokeStyle='#fcff00';g.lineWidth=.195;g.setLineDash([3.56,3.38])
-            if(a.length>=10)south.trace(g,a.slice(3,-3))
-        }
-        g.setLineDash([])
-        for(const r of list){
-            if(r.ring||r.length<37)continue
-            for(let rev of [false,true]){
-                const line=rev?r.line.slice().reverse():r.line
-                const a=line[0],b=line[3],w=r.width
-                if(a.z>251||a.touch.length<2)continue
-                const isRing=a.touch.some(([s])=>s.ring)
-                if(!isRing&&a.touch.length===2&&r.id%3)continue
-                const pos=atan2(b.z-a.z,b.x-a.x)
-                g.save();g.translate(a.x,a.z);g.rotate(pos)
-                g.fillStyle='#ecff00'
-                if(isRing||r.width>5.6||abs(a.x)+abs(a.z)<143){
-                    for(let k=-4;k<=4;k++)g.fillRect(8.43,k*(w-.51)/4-.266,2.38,.544)
-                }
-                g.fillRect(11.9,-w+.81,.367,w-1.026)
-                if(r.length>47){
-                    const y=-w*.49
-                    g.fillRect(15.71,y-.153,3.11,.306)
-                    g.beginPath();g.moveTo(13.87,y);g.lineTo(16.37,y+.723);g.lineTo(16.37,y-.723);g.fill()
-                }
-                g.restore()
-            }
-        }
     }).map
     tex.colorSpace=T.NoColorSpace;tex.anisotropy=4
     return tex
@@ -5283,9 +5534,10 @@ function blockTexture(){
     return t
 }
 function reflectExterior(m,kind='glass'){
-    const transit=kind==='transit',glass=kind==='glass'||transit,brick=kind==='brick'
-    m.customProgramCacheKey=()=>'city-glazing-v11-'+kind
+    const transit=kind==='transit',glass=kind==='glass'||transit||kind==='window',brick=kind==='brick'
+    m.customProgramCacheKey=()=>'city-glazing-v14-'+kind
     m.onBeforeCompile=shader=>{
+        surfaceMaps(shader)
         shader.uniforms.neighbours={value:blockTexture()}
         shader.uniforms.glassSky={value:districtMap('skydome')}
         shader.uniforms.sunVec={value:sunVector}
@@ -5302,7 +5554,11 @@ function reflectExterior(m,kind='glass'){
         vec3 P=paneWorld;
         vec3 N=normalize(paneNormal);
         vec3 viewDir=normalize(P-cameraPosition);
+        vec2 facePos=vec2(dot(P,vec3(N.z,0.,-N.x)),P.y);
+        vec4 grit=texture2D(relief,facePos*.61);
+        vec4 streak=texture2D(relief,facePos*vec2(.45,.051));
         vec3 R=reflect(viewDir,N);
+        float nearby=1.-smoothstep(25.,83.,length(P-cameraPosition));
         float edge=pow(1.-clamp(abs(dot(viewDir,N)),0.,1.),3.);
         vec2 st=vec2(atan(R.x,-R.z)*.15915494+.5,asin(clamp(R.y,-1.,1.))*.31830989+.5);
         vec3 env=texture2D(glassSky,st).rgb;
@@ -5359,22 +5615,54 @@ function reflectExterior(m,kind='glass'){
                 env+=vec3(.73,.581,.348)*smoothstep(.0,.046,.046-abs(band-.633));
             }
         }
-        float room=smoothstep(.47,.91,outgoingLight.r)*smoothstep(.091,.46,outgoingLight.r-outgoingLight.b);
-        float factor=(.519+.382*edge)*(1.-room*.59);
+        float trim=0.;
+        ${kind==='window'?`
+        // The frame stays still while the room behind it shifts as the viewer moves.
+        vec2 paneUV=fract(vMapUv*4.);
+        vec2 inset=min(paneUV,1.-paneUV);
+        float margin=min(inset.x,inset.y);
+        vec2 slope=vec2(dot(viewDir,vec3(N.z,0.,-N.x)),viewDir.y);
+        vec2 interior=clamp(paneUV+.17*slope*nearby,vec2(.049),vec2(.951));
+        vec2 at=(floor(vMapUv*4.)+interior)*.25;
+        float rim=smoothstep(.036,.103,margin);
+        vec3 back=texture2D(map,at).rgb;
+        outgoingLight=mix(outgoingLight,back,rim*.92*nearby);
+        outgoingLight*=.6+.4*smoothstep(.04,.21,margin);
+        trim=1.-smoothstep(.027,.059,margin);
+        float lip=(1.-smoothstep(.001,.009,abs(margin-.053)))*nearby;
+        outgoingLight+=lip*vec3(.11,.119,.122);
+        `:''}
+        float room=smoothstep(.29,.83,outgoingLight.r)*smoothstep(.047,.354,outgoingLight.r-outgoingLight.b);
+        float film=(.93+.122*grit.b+.07*(streak.b-.5));
+        float factor=(.579+.337*edge)*(1.-room*.56)*film*(1.-.77*trim);
         ${transit?'factor*=.56;':''}
-        outgoingLight=mix(outgoingLight*vec3(.799,.87,.94),env,factor);
+        env=env/(1.+max(vec3(0.),env-.63)*.71);
+        outgoingLight=mix(outgoingLight*vec3(.862,.914,.99),env,factor);
+        outgoingLight*=mix(vec3(.94,1.,1.031),vec3(1.),room);
+        outgoingLight*=1.-.141*nearby*smoothstep(.55,.93,streak.b);
         `:`
-        vec2 wall=vec2(dot(P,vec3(N.z,0.,-N.x)),P.y);
-        vec2 fleck=fract(wall*vec2(4.,11.25));
-        float low=1.-smoothstep(.2,2.76,P.y);
-        float mark=texture2D(glassSky,vec2(wall.x*.114,wall.y*.041+.133)).r;
-        float age=clamp(1.-low*(.14+.26*mark)+.115*(mark-.56),.59,1.08);
-        outgoingLight*=vec3(age,age*.981,age*.953);
-        float micro=clamp(dot(diffuseColor.rgb,vec3(.614,.737,.362)),0.,1.);
-        float gloss=${brick?'.064':'.174'}*(.41+micro*.8);
+        // A world-scale baked patina layer combines with the UV seams in the masonry.
+        vec2 pattern=vMapUv*${brick?'vec2(16.,40.)':'vec2(4.,8.)'};
+        ${brick?'pattern.x+=mod(floor(pattern.y),2.)*.5;':''}
+        vec2 gap=min(fract(pattern),1.-fract(pattern));
+        vec2 size=fwidth(pattern);
+        float seam=min(gap.x*${brick?'2.5':'2.'},gap.y);
+        float visibility=1.-smoothstep(.068,.27,size.y);
+        float recess=1.-smoothstep(.002,${brick?'.113':'.036'}+.45*size.y,seam);
+        vec2 bevel=(vec2(1.)-smoothstep(vec2(.005),vec2(${brick?'.088':'.041'})+size*.45,gap))*sign(.5-fract(pattern));
         float facing=max(.0,dot(N,sunVec));
+        float low=1.-smoothstep(.12,2.52,P.y);
+        float runoff=streak.b*.61+.39*grit.b;
+        float damp=(.08+.39*runoff)*low+.153*smoothstep(.51,.89,runoff);
+        float course=fract((P.y-.26)/3.18);
+        float ledge=1.-smoothstep(.0,.147,1.-course);
+        vec3 patina=mix(vec3(.933,.894,.817),vec3(1.063,1.04,1.018),grit.b);
+        float tooth=1.+nearby*(grit.g-.5)*${brick?'.395':'.236'};
+        float reliefEdge=visibility*(.22*(-bevel.y+bevel.x*.39)-recess*.24);
+        outgoingLight*=patina*(1.-damp)*(1.-.147*ledge)*max(.25,tooth+reliefEdge);
+        float gloss=${brick?'.043':'.118'}*(.46+.76*streak.b);
         vec3 glossLight=env*(.53+edge*1.25)+vec3(1.,.586,.24)*facing*(1.9*pow(sun,19.)+1.55*pow(sun,95.));
-        outgoingLight=outgoingLight*(1.-gloss*.43)+glossLight*gloss;
+        outgoingLight=outgoingLight*(1.-gloss*.43)+glossLight*gloss*(1.-damp);
         `}
         #include <opaque_fragment>`)
     }
@@ -5802,6 +6090,14 @@ function homeExterior(s,h){
             for(let j=-10;j<=10;j++)box(g,iron,k*w*.261,H+1.56,j*.659,w*.596,.056,.055,0,0,k*-.412)
             for(let j=0;j<13;j++)box(g,h.wall,0,H+.123+j*.219,k*6.166,max(.13,w-j*1.04),.232,.177)
         }
+        for(let j=0;j<12;j++){
+            const len=max(.14,w-(j+1)*1.028)
+            box(g,n===0?0x935b39:0xb19675,0,H+.124+j*.219,6.273,len,.202,.045)
+        }
+        box(g,ink2,0,H+1.23,6.348,1.56,1.626,.158)
+        glassFront(g,0,H+1.23,6.441,1.355,1.426,true)
+        box(g,linen,0,H+1.23,6.469,.068,1.446,.07)
+        box(g,linen,0,H+1.23,6.471,1.46,.06,.073)
         box(g,0x856659,-3.93,H+.63,-1.232,1.1,5,1.04)
         box(g,ink2,-3.93,H+3,-1.232,1.292,.31,1.353)
     }else{
@@ -5811,6 +6107,9 @@ function homeExterior(s,h){
     }
     box(g,ink2,0,1.73,6.364,2.06,3.094,.129)
     box(g,oak,0,1.676,6.448,1.677,2.83,.106)
+    for(let i=0;i<8;i++)box(g,i%2?0x744128:0x64371f,-.723+.206*i,1.676,6.518,.198,2.78,.036)
+    glassFront(g,-.405,1.86,6.547,.421,1.943,false)
+    box(g,ink2,.601,1.6,6.551,.14,1.084,.049)
     box(g,brass,.602,1.639,6.563,.063,.76,.084)
     box(g,ink2,0,3.48,7.045,5.1,.204,2.169)
     for(let k of [-1,1]){
@@ -5818,12 +6117,26 @@ function homeExterior(s,h){
         solid(g,k*2.21,7.904,.132,.132)
         box(g,shine(0xffdfac),k*1.36,2.347,6.475,.153,.658,.102)
         pot(g,k*1.73,.207,7.165,1.51,0x855140,true)
-        for(let j=0;j<8;j++)ball(g,j%2?0x648543:0x72974a,k*12.23,.73,j*3.1-11,1.18,.92,1.78,1)
+        for(let j=0;j<8;j++){
+            const z=j*3.1-11,v=sin(j*3.796+k*.671)
+            ball(g,0x344c25,k*12.23,.70,z,.99,.738,1.639,1)
+            const b=streetAnchor(g,'hedge',k*12.23,-.675,z,.13*v,1,j%2?0x779939:0x66823f)
+            b.scale.set(.392,.316+.021*v,.606)
+            shadow(g,k*12.23,z,3.8,5.9,.021)
+        }
+        for(let i=0;i<3;i++){
+            const z=8.91+i*2.52
+            box(g,ink2,1.881*k,.319,z,.138,.604,.139)
+            box(g,shine(0xffcd86),1.881*k,.589,z,.161,.161,.161)
+            box(g,ink2,1.881*k,.702,z,.197,.064,.198)
+        }
         streetAnchor(g,'tree',k*11.54,.047,-8.51,.7*k,1.34,0x779841)
         solid(g,k*11.54,-8.51,.73,.73)
     }
     label(g,h.place.toUpperCase(),0,3.509,8.15,4.74,.47,'#213a42','#fff5dc')
-    box(g,0xa69985,0,.079,10.57,3.2,.147,8.72)
+    box(g,0x433e39,0,.071,10.57,3.2,.127,8.72)
+    for(let i=0;i<13;i++)for(let j=0;j<3;j++)
+        box(g,pick([0x958a79,0xb4a58c,0xa69985,0xb9ac94],i*3+j),1.052*(j-1),.142,6.61+i*.661,1.032,.073,.639)
     if(n===3){
         box(g,linen,6.831,.126,10.965,7.169,.259,5.704)
         box(g,0x2698b3,6.831,.264,10.965,6.66,.033,5.187)
@@ -8101,11 +8414,12 @@ const metallicLookup=[
 const currentMaterials=new Map()
 const finishes8={}
 function paintMetal(studio=false,glazed=false){
-    const key='car12-'+studio+'-'+glazed
+    const key='car14-'+studio+'-'+glazed
     if(finishes8[key])return finishes8[key]
     const material=new T.MeshPhongMaterial({vertexColors:true,shininess:98,specular:0x393e42,transparent:glazed,depthWrite:!glazed})
     material.customProgramCacheKey=()=>key
     material.onBeforeCompile=shader=>{
+        surfaceMaps(shader)
         shader.uniforms.streetMass={value:blockTexture()}
         shader.uniforms.vehiclePose=carImage
         shader.uniforms.stopping=stopLamp
@@ -8137,7 +8451,7 @@ function paintMetal(studio=false,glazed=false){
             vec3 env=vec3(.11,.12,.15);
             ${studio?`
             vec3 X=vec3(1.,0.,0.),Y=X.zxy,Z=Y.zxy;
-            float blur=.083+vTrim.y*vTrim.y*2.5;
+            float blur=.064+vTrim.y*vTrim.y*1.78;
             env=mix(vec3(.141,.15,.167),vec3(.028,.036,.051),smoothstep(-.52,.012,y));
             env+=vec3(.36,.39,.45)*smoothstep(.07,.46,y);
             env+=vec3(.8,.86,.93)*smoothstep(.05,.13,y)*(1.-smoothstep(.16,.42,y));
@@ -8188,12 +8502,19 @@ function paintMetal(studio=false,glazed=false){
             float sun=max(0.,dot(ray,normalize(vec3(.196,.207,-1.))))*(1.-step(.01,hit)*nearView*.9);
             env+=vec3(3.2,1.38,.65)*pow(sun,60.)+vec3(6.,4.8,2.732)*pow(sun,640.);
             `}
+            // Metallic flakes stay in object space and fade into the base coat at distance.
+            float nearPaint=1.-smoothstep(6.,19.,length(vViewPosition));
+            vec2 bodyUV=vec2(vBodyPos.x+vBodyPos.z*.676,vBodyPos.y+.42*vBodyPos.z);
+            vec4 fleck=texture2D(relief,bodyUV*1.94);
+            float horizon=1.-smoothstep(.02,.23,abs(ray.y-.089));
+            float rimSun=smoothstep(.43,1.,wp.y);
+            env+=vec3(.38,.435,.521)*(.62+.38*wp.y)*horizon;
             vec3 tint=diffuseColor.rgb;
-            float skirt=mix(1.,base,step(.461,metal));
-            vec3 lit=outgoingLight*(1.-.44*pearl)*skirt;
+            float skirt=mix(1.,base,step(.461,metal))*(1.-.32*pearl*(1.-smoothstep(.17,.79,vBodyPos.y)));
+            vec3 lit=outgoingLight*(1.-.608*pearl)*skirt;
             float gloss=metal*(.18+.82*wet);
             lit+=env*(.005+.036*metal+.033*wet+.33*edge*wet)*(.18+.82*wet);
-            lit+=tint*env*(.36*pearl+.53*gloss)*skirt;
+            lit+=tint*env*(.457*pearl+.61*gloss)*skirt;
             lit+=env*(.185*metal*metal)*(1.-pearl);
             if(wet<.001){
                 vec3 p=vBodyPos;
@@ -8205,13 +8526,20 @@ function paintMetal(studio=false,glazed=false){
                 }
             }
             // Clearcoat highlights remain neutral over the coloured metallic base.
-            float coat=pearl*(.056+.294*edge);
-            lit+=env*coat*mix(.56,1.,base);
+            float coat=pearl*(.073+.355*edge+.031*rimSun);
+            lit+=env*coat*mix(.47,1.,base);
+            lit+=pearl*tint*(.116+.208*rimSun)*smoothstep(.38,.95,vBodyPos.y);
             if(pearl>.5){
                 float facing=abs(dot(V,normal));
-                float grain=fract(52.982*fract(dot(floor(vBodyPos.xz*446.+vBodyPos.y*122.),vec2(.06711,.005837))));
-                lit+=(grain-.5)*.021*pearl*max(vec3(.09),env)*(.38+.62*facing);
+                float flash=smoothstep(.62,.834,fleck.r);
+                lit+=nearPaint*(.051*flash+(fleck.g-.5)*.026)*max(vec3(.094),env)*(.36+.64*facing);
+                lit*=1.-nearPaint*.194*smoothstep(.53,.86,fleck.b)*(1.-smoothstep(.215,.553,vBodyPos.y));
             }
+            ${studio?'':`
+            vec2 shadowPos=vLocation.xz+vLocation.y*vec2(-.196,1.)*3.86;
+            float sunShade=texture2D(streetField,(shadowPos+vec2(683.,714.))/vec2(1024.,1280.)).g;
+            lit*=mix(vec3(1.021,1.019,.997),vec3(.698,.782,.899),sunShade);
+            `}
             float lightGain=1.12;
             if(vTrim.w>.69&&vTrim.w<.73&&vBodyPos.z>1.1){
                 float braking=stopping*(1.-smoothstep(2.7,3.8,length(vehiclePose.xy-vLocation.xz)));
@@ -8220,9 +8548,12 @@ function paintMetal(studio=false,glazed=false){
             }
             lit+=vTrim.w*tint*lightGain;
             ${glazed?`
-            float film=.124+.63*edge;
-            lit=vec3(.009,.021,.029)+env*film+outgoingLight*.059;
-            diffuseColor.a*=clamp(.659+.237*edge+dot(env,vec3(.034)),.43,.95);
+            float film=.161+.635*edge;
+            float band=smoothstep(.92,1.53,vBodyPos.y);
+            lit=vec3(.006,.018,.028)+env*film*vec3(.74,.906,1.032)+outgoingLight*.035;
+            lit*=1.-.22*band;
+            lit+=vec3(.042,.055,.061)*horizon;
+            diffuseColor.a*=clamp(.711+.241*edge+dot(env,vec3(.024)),.43,.957);
             `:''}
             outgoingLight=lit/(1.+max(vec3(0.),lit-.68)*.83);
             #include <opaque_fragment>
