@@ -623,11 +623,13 @@ function asphalt(s){
     const vehicle=new T.Vector4(1e4,1e4,1,0),spec=new T.Vector3(),bodyColor=new T.Color()
     s.userData.reflections=()=>{
         if(!auto.body||auto.id<0||!auto.body.o.visible||auto.body.o.parent!==s){
+            stopLamp.value=0
             vehicle.x=vehicle.y=carImage.value.x=carImage.value.y=1e4;return
         }
         const car=auto.body.o,model=motorSpec()
         vehicle.set(car.position.x,car.position.z,cos(car.rotation.y),sin(car.rotation.y))
-        spec.set(model.d+.037,model.w*.652,driving&&(pressed('down')||pressed('emergency'))?1.89:.573)
+        stopLamp.value=driving&&(pressed('emergency')||pressed('down')&&auto.speed>=0||pressed('up')&&auto.speed<0||task?.waiting)?1:0
+        spec.set(model.d+.037,model.w*.652,stopLamp.value?2.16:.48)
         bodyColor.setHex(model.color)
         carImage.value.copy(vehicle);carTint.value.copy(bodyColor)
         carSize.value.set(model.w,model.d,auto.id===BUS_ID?3.04:model.h?model.h:auto.id===2?2.36:auto.id>=4?1.19:auto.id===1?1.82:1.492)
@@ -3075,21 +3077,31 @@ function closeLeisure(){
     if(overlay==='dealer'||overlay==='estate')renderer.shadowMap.needsUpdate=true
     closeMenu()
 }
-const exhibit={angle:.81,hold:0,id:null,from:0}
+const exhibit={angle:.81,hold:0,id:null,from:0,lift:0,zoom:1}
 function showroomAngle(){
     return exhibit.angle+.312*max(0,elapsed-exhibit.hold)
 }
 function mountShowcase(){
     if(showStage)return
     const shade=$('shade')
+    shade.addEventListener('wheel',e=>{
+        if(overlay!=='dealer'||e.target!==shade)return
+        e.preventDefault()
+        exhibit.zoom=clip(exhibit.zoom*exp(-e.deltaY*.0011),.84,1.98)
+        exhibit.angle=showroomAngle();exhibit.hold=elapsed+4
+    },{passive:false})
+    shade.addEventListener('dblclick',e=>{
+        if(overlay==='dealer'&&e.target===shade)Object.assign(exhibit,{zoom:1,lift:0,angle:.81,hold:elapsed+1.5})
+    })
     shade.addEventListener('pointerdown',e=>{
         if(overlay!=='dealer'||e.target!==shade||exhibit.id!==null)return
-        exhibit.angle=showroomAngle();exhibit.hold=Infinity;exhibit.from=e.clientX
+        exhibit.angle=showroomAngle();exhibit.hold=Infinity;exhibit.from=e.clientX;exhibit.y=e.clientY
         exhibit.id=e.pointerId;shade.setPointerCapture(e.pointerId)
     })
     shade.addEventListener('pointermove',e=>{
         if(e.pointerId!==exhibit.id)return
-        exhibit.angle+=(e.clientX-exhibit.from)*.012;exhibit.from=e.clientX
+        exhibit.lift=clip(exhibit.lift+(e.clientY-exhibit.y)*.019,-.92,5.9)
+        exhibit.angle+=(e.clientX-exhibit.from)*.012;exhibit.from=e.clientX;exhibit.y=e.clientY
     })
     shade.addEventListener('lostpointercapture',e=>{
         if(e.pointerId===exhibit.id){exhibit.hold=elapsed+3;exhibit.id=null}
@@ -3160,7 +3172,7 @@ function mountReflection(car){
 }
 function dealer(i=account.motor>=6?account.motor:6,ask=false){
     preload();mountShowcase()
-    if(item!==i||overlay!=='dealer')Object.assign(exhibit,{angle:.81,hold:elapsed+1.23,id:null})
+    if(item!==i||overlay!=='dealer')Object.assign(exhibit,{angle:.81,hold:elapsed+1.23,id:null,lift:0,zoom:1})
     item=i;confirmed=ask;const m=models[i]
     if(showCar)showStage.remove(showCar)
     showCar=(vehicleCache[i]??=courier.sedan(m.kind,m.color,true)).o
@@ -3201,7 +3213,8 @@ function present(){
         const original=eye.fov;eye.fov=33;eye.updateProjectionMatrix()
         const angularWidth=.249*eye.aspect*(1-offset)
         const r=max(item===2?8.3:7.01,(models[item].h?models[item].d+.346:[2.67,2.78,3.396,2.876,2.781,2.639][item])*hypot(1,1/angularWidth))
-        eye.position.set(sin(a)*r,item===2?2.26:item>=4?1.563:1.886,-cos(a)*r)
+        const radius=r/exhibit.zoom
+        eye.position.set(sin(a)*radius,(item===2?2.26:item>=4?1.563:1.886)+exhibit.lift,-cos(a)*radius)
         eye.lookAt(0,item===2?1.21:item>=4?.654:.84,0)
         // Shift the principal point, so a long hood doesn't stretch near the edge.
         eye.projectionMatrix.elements[8]=-offset
@@ -3392,6 +3405,7 @@ function resetCar(){
     }))
     if(at)Object.assign(walker,at)
     walker.speed=auto.speed=auto.acc=auto.steer=orbit=0;auto.lock=0
+    auto.pitch=auto.roll=auto.pitchRate=auto.rollRate=auto.lockAngle=0
     positionCar(0)
 }
 function leaveCar(){
@@ -3416,9 +3430,12 @@ function positionCar(ds){
     const lane=metro.project(p),onPavement=lane.d>lane.seg.rd.width
     auto.height=mix(auto.height||0,onPavement?.139:.016,.24)
     c.o.position.set(p.x,auto.height,p.z);c.o.rotation.y=-p.yaw
-    c.shell.rotation.z=auto.steer*auto.speed*.0019
+    c.shell.rotation.x=auto.pitch||0
+    c.shell.rotation.z=auto.roll||0
+    // Inner and outer wheels follow the same turning circle.
+    const steer=auto.lockAngle||0,wheelbase=motorSpec().turn
     for(let w of c.wheels){
-        w.hub.rotation.y=w.front?-auto.steer*.46:0
+        w.hub.rotation.y=w.front?-atan(Math.tan(steer)/(1-w.hub.position.x*Math.tan(steer)/wheelbase)):0
         w.rim.rotation.x-=ds/w.r*(w.hub.position.x<0?-1:1)
     }
 }
@@ -3463,6 +3480,17 @@ function autoStep(dt){
         }
         p.x=x;p.z=z;p.yaw=yaw;auto.speed=speed;account.weekend.meters+=abs(ds)
     }
+    // Damped sprung body. Only the shell moves, tyres keep their contact patches.
+    const spring=auto.id===BUS_ID?8.2:auto.id<3?10.4:14.6
+    auto.lockAngle=a
+    const longitudinal=clip((auto.speed-v)/max(.001,dt),-16,16)
+    const lateral=clip(Math.tan(a)*auto.speed*auto.speed/m.turn,-9,9)
+    const pitch=longitudinal*(auto.id===BUS_ID?.00057:.00084)
+    const roll=lateral*(auto.id===BUS_ID?.0039:auto.id<3?.0028:.00185)
+    if(blocked&&abs(v)>1.8)auto.pitchRate-=sign(v)*.115
+    auto.pitchRate+=dt*((pitch-auto.pitch)*spring*spring-1.42*spring*auto.pitchRate)
+    auto.rollRate+=dt*((roll-auto.roll)*spring*spring-1.48*spring*auto.rollRate)
+    auto.pitch+=auto.pitchRate*dt;auto.roll+=auto.rollRate*dt
     walker.speed=auto.speed
     if(!drag)orbit*=exp(-dt*2.8)
     positionCar(blocked?0:ds)
@@ -5020,6 +5048,7 @@ function populateAvenues(s){
 // Plan-view height and colour atlas of the actual blocks. One texel = one metre.
 // Sampling this instead of rendering six cube faces per building keeps the city mobile-friendly.
 let reflectiveBlocks
+const stopLamp={value:0}
 const carImage={value:new T.Vector4(10000,10000,0,1)},carTint={value:new T.Color()},carSize={value:new T.Vector3()}
 function blockTexture(){
     if(reflectiveBlocks)return reflectiveBlocks
@@ -7449,14 +7478,19 @@ const metallicLookup=[
 const currentMaterials=new Map()
 const finishes8={}
 function paintMetal(studio=false,glazed=false){
-    const key='car8-'+studio+'-'+glazed
+    const key='car12-'+studio+'-'+glazed
     if(finishes8[key])return finishes8[key]
     const material=new T.MeshPhongMaterial({vertexColors:true,shininess:98,specular:0x393e42,transparent:glazed,depthWrite:!glazed})
     material.customProgramCacheKey=()=>key
     material.onBeforeCompile=shader=>{
+        shader.uniforms.streetMass={value:blockTexture()}
+        shader.uniforms.vehiclePose=carImage
+        shader.uniforms.stopping=stopLamp
         shader.uniforms.outsideSky={value:districtMap('skydome')}
         shader.vertexShader='attribute vec4 finish;varying vec4 vTrim;varying vec3 vBodyPos,vLocation;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vTrim=finish; vBodyPos=position;vLocation=(modelMatrix*vec4(position,1.)).xyz;')
-        shader.fragmentShader=`uniform sampler2D outsideSky;
+        shader.fragmentShader=`uniform sampler2D outsideSky,streetMass;
+        uniform vec4 vehiclePose;
+        uniform float stopping;
         varying vec4 vTrim;
         varying vec3 vBodyPos,vLocation;
         float panel(vec3 r,vec3 p,vec3 n,vec3 u,vec3 v,vec2 size,float fade){
@@ -7491,14 +7525,44 @@ function paintMetal(studio=false,glazed=false){
             env+=vec3(2.2,2.23,2.35)*panel(ray,vec3(1.3,1.51,-5.),-Z,X,Y,vec2(2.3,.28),blur);
             env+=vec3(1.68,1.59,1.54)*panel(ray,vec3(-.2,2.17,5.),Z,X,Y,vec2(2.8,.85),blur);
             `:`
-            float roof=.127+.224*fract(sin(floor(angle*24.+.5)*12.21)*839.373);
+            float roof=.074+.084*fract(sin(floor(angle*24.+.5)*12.21)*839.373);
             vec2 skyUv=vec2(atan(ray.x,-ray.z)*.15915494+.5,asin(clamp(ray.y,-1.,1.))*.31830989+.5);
             vec3 sky=texture2D(outsideSky,skyUv).rgb*vec3(1.57,1.68,1.83);
             env=mix(vec3(.112,.107,.116),vec3(.063,.093,.119),smoothstep(-.09,.043,y));
             float stripe=step(.73,fract(y*27.))*step(.42,fract(angle*138.));
             env+=stripe*vec3(.42,.225,.113)*smoothstep(0.,.068,y);
             env=mix(env,sky,smoothstep(roof-.026,roof+.023,y));
-            float sun=max(0.,dot(ray,normalize(vec3(.196,.207,-1.))));
+            // The very same metre-scale height field is used by building windows and car paint.
+            float nearView=1.-smoothstep(39.,63.,length(vViewPosition));
+            float hit=0.;
+            if(nearView>.01 && wet>.26 && ray.y>-.36){
+                for(int i=1;i<=7;i++){
+                    float t=float(i)*7.;
+                    vec3 q=vLocation+ray*t;
+                    vec4 blockMass=texture2D(streetMass,(q.xz+vec2(683.,714.))/vec2(1024.,1280.));
+                    if(q.y<=.03||q.y>=blockMass.a*42.5)continue;
+                    hit=t;
+                    float delta=3.5;
+                    for(int j=0;j<3;j++){
+                        vec3 p=vLocation+ray*(hit-delta);
+                        float h=texture2D(streetMass,(p.xz+vec2(683.,714.))/vec2(1024.,1280.)).a*42.5;
+                        if(p.y<h)hit-=delta;
+                        delta*=.5;
+                    }
+                    vec3 contact=vLocation+ray*hit;
+                    vec2 tile=vec2(dot(contact.xz,vec2(.943,1.)),contact.y)/vec2(3.43,3.2);
+                    vec2 cell=abs(fract(tile)-.5);
+                    float lamp=step(.73,fract(sin(dot(floor(tile),vec2(8.325,7.353)))*897.291));
+                    vec2 windowEdge=1.-smoothstep(vec2(.19,.178),vec2(.389,.344),cell);
+                    vec3 masonry=blockMass.rgb*blockMass.rgb*.82;
+                    vec3 inside=mix(vec3(.039,.086,.146),vec3(.923,.552,.197),lamp);
+                    vec3 building=mix(masonry,inside,windowEdge.x*windowEdge.y);
+                    building+=.157*smoothstep(.401,.5,cell.y);
+                    env=mix(env,building,nearView*(.935-.004*hit));
+                    break;
+                }
+            }
+            float sun=max(0.,dot(ray,normalize(vec3(.196,.207,-1.))))*(1.-step(.01,hit)*nearView*.9);
             env+=vec3(3.2,1.38,.65)*pow(sun,60.)+vec3(6.,4.8,2.732)*pow(sun,640.);
             `}
             vec3 tint=diffuseColor.rgb;
@@ -7517,9 +7581,23 @@ function paintMetal(studio=false,glazed=false){
                     lit+=.009*max(dot(wp,normalize(vec3(1.,1.,-.8))),0.);
                 }
             }
-            lit+=vTrim.w*tint*1.12;
+            // Clearcoat highlights remain neutral over the coloured metallic base.
+            float coat=pearl*(.056+.294*edge);
+            lit+=env*coat*mix(.56,1.,base);
+            if(pearl>.5){
+                float facing=abs(dot(V,normal));
+                float grain=fract(52.982*fract(dot(floor(vBodyPos.xz*446.+vBodyPos.y*122.),vec2(.06711,.005837))));
+                lit+=(grain-.5)*.021*pearl*max(vec3(.09),env)*(.38+.62*facing);
+            }
+            float lightGain=1.12;
+            if(vTrim.w>.69&&vTrim.w<.73&&vBodyPos.z>1.1){
+                float braking=stopping*(1.-smoothstep(2.7,3.8,length(vehiclePose.xy-vLocation.xz)));
+                lightGain=.52+braking*4.9;
+                lit+=braking*vec3(.46,.064,.022);
+            }
+            lit+=vTrim.w*tint*lightGain;
             ${glazed?`
-            float film=.051+.51*edge;
+            float film=.124+.63*edge;
             lit=vec3(.009,.021,.029)+env*film+outgoingLight*.059;
             diffuseColor.a*=clamp(.659+.237*edge+dot(env,vec3(.034)),.43,.95);
             `:''}
