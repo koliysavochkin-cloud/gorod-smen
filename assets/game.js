@@ -367,6 +367,67 @@ function updateStreetBatch(b,p,sphere,view,shadowPass){
         attr.needsUpdate=true
     }
 }
+// Keep the original baked vertices and triangle order. A whole-city mesh can
+// otherwise submit every remote fence, kerb and flower bed for every viewpoint.
+function streetSections(scene){
+    const unique=new Map(),parts=[]
+    scene.traverse(o=>{
+        if(!o.isMesh||!o.userData.baked||!o.geometry.index)return
+        const g=o.geometry
+        if(g.index.count<24000||o.material.transparent)return
+        unique.set(g,unique.has(g)?null:o)
+    })
+    for(const [g,o] of unique){
+        if(!o||!g.boundingSphere||g.boundingSphere.radius<110)continue
+        const cells=new Map(),runs=[],ix=g.index.array,xyz=g.attributes.position.array
+        const v=v3()
+        let prev
+        for(let i=0;i<ix.length;i+=3){
+            const j=ix[i]*3,code=floor(xyz[j]/88)*4096+floor(xyz[j+2]/88)
+            let cell=cells.get(code)
+            if(!cell){
+                cell={bounds:new T.Box3(),active:true}
+                cells.set(code,cell)
+            }
+            // Include all three vertices, even when a triangle straddles grid cells.
+            for(let k=i;k<i+3;k++)cell.bounds.expandByPoint(v.fromArray(xyz,ix[k]*3))
+            if(prev!==cell){runs.push({cell,first:i,end:i+3});prev=cell}
+            else runs[runs.length-1].end+=3
+        }
+        if(cells.size<4)continue
+        const blocks=Array.from(cells.values())
+        for(const c of blocks)c.bounds.applyMatrix4(o.matrixWorld).expandByScalar(.07)
+        const buf=new T.BufferAttribute(ix.slice(),1).setUsage(T.DynamicDrawUsage)
+        g.setIndex(buf);g.setDrawRange(0,ix.length)
+        parts.push({g,ix,buf,blocks,runs})
+    }
+    return parts
+}
+function cullSections(parts,view,shadows){
+    for(const {g,ix,buf,blocks,runs} of parts){
+        let changed=false
+        for(const cell of blocks){
+            const visible=shadows||view.intersectsBox(cell.bounds)
+            if(visible!==cell.active){cell.active=visible;changed=true}
+        }
+        if(!changed)continue
+        let n=0,base=-1,end=0
+        for(const r of runs){
+            if(!r.cell.active)continue
+            if(end!==r.first||base===-1){
+                if(base!==-1){buf.array.set(ix.subarray(base,end),n);n+=end-base}
+                base=r.first
+            }
+            end=r.end
+        }
+        if(base!==-1){buf.array.set(ix.subarray(base,end),n);n+=end-base}
+        g.setDrawRange(0,n)
+        if(n){
+            buf.clearUpdateRanges();buf.addUpdateRange(0,n)
+            buf.needsUpdate=true
+        }
+    }
+}
 function dressBoulevard(s){
     const updateWalkers=cityWalkers(s)
     cityTowers(s)
@@ -375,6 +436,7 @@ function dressBoulevard(s){
     // THREE to update even the hidden districts and traffic on every frame.
     s.updateMatrixWorld(true)
     s.matrixAutoUpdate=false
+    const sections=s.userData.streetSections=streetSections(s)
     s.traverse(o=>{
         if(o.userData.props)for(const data of o.userData.props){
             m.fromArray(data,2).premultiply(o.matrixWorld)
@@ -449,6 +511,7 @@ function dressBoulevard(s){
         halo.material.uniforms.pixelH.value=renderer.domElement.height
         view.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
         const p=camera.position
+        cullSections(sections,view,renderer.shadowMap.needsUpdate)
         updateWalkers(p,view)
         for(const b of streetBatches.values())updateStreetBatch(b,p,sphere,view,renderer.shadowMap.needsUpdate)
     }
@@ -2200,6 +2263,7 @@ function outside(){
     storyExteriors(s)
     populateAvenues(s)
     southLandscape(s)
+    shiftSigns(s)
     dressBoulevard(s)
     return s
 }
@@ -3074,6 +3138,16 @@ function acoustics(){
     if(!audioBus)return
     const time=audioBus.currentTime
     volume.gain.setTargetAtTime(account.mute||overlay==='pause'?0:.39,time,.048)
+    if(duty){
+        const power=overlay==='duty'?duty.power:0
+        const base=duty.id==='drone'?96:duty.id==='crane'?43:30
+        engine1.frequency.setTargetAtTime(base+power*43,time,.12)
+        engine2.frequency.setTargetAtTime(2.027*(base+power*43),time,.12)
+        rumble.gain.setTargetAtTime(overlay==='duty'?.013+.036*power:0,time,.12)
+        wind.gain.setTargetAtTime(overlay==='duty'&&duty.id!=='lift'?.036:0,time,.22)
+        rumbleTone.frequency.setTargetAtTime(760,time,.17)
+        return
+    }
     if(film){
         const wet=film.id===0,moving=film.id===3&&film.clock>12
         wind.gain.setTargetAtTime(wet?.081:.012,time,.31)
@@ -3145,8 +3219,9 @@ function uiMode(){
     $('cityMap').classList.toggle('indoors',mode==='home')
     $('radar').hidden=mode==='home'
     document.querySelector('.brand').innerHTML=icon(mode==='mart'?'trade':mode==='home'?'home':mode==='street'?'town':'train')
-    show('toolbar',!jobMode&&!['checkout','pack','cinema','talk','field','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
-    show('shade',open)
+    show('toolbar',!jobMode&&!overlay.startsWith('duty')&&!['checkout','pack','cinema','talk','field','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
+    show('shade',open&&overlay!=='duty')
+    show('duty',overlay==='duty')
     show('wallet',!open)
     show('inventoryBtn',!open&&['street','home','mart'].includes(mode));packHud()
     show('pause',!open);show('shop',!open&&!driving&&mode!=='mart')
@@ -3251,6 +3326,8 @@ function report(){
         '</div><h2 class="earned">Заработано '+rub(r.wage)+'</h2>'+(r.civic?row('Премия за три профессии','+3 000 ₽','earned'):'')+btn('city','В город','yellow')+btn('depot','Другой рейс')+btn('shop','Магазин  ·  '+rub(account.cash)))
 }
 function pause(){
+    if(duty)return pauseShift()
+    if(overlay==='dutyBrief')return closeMenu()
     if(overlay==='pack')return closeMenu()
     if(mode==='mart'){
         if(overlay)return closeMenu()
@@ -3282,6 +3359,7 @@ function pause(){
     btn('resume','Продолжить','yellow')+btn('controls','Управление')+btn('shop','Магазин  ·  '+rub(account.cash))+(mode==='rail'?btn('parkTrain','Сохранить рейс и выйти в город')+btn('restart','Прервать рейс'):btn('map','Карта профессий')+btn('day','Начать следующее утро')))
 }
 function commands(code){
+    if(code.startsWith('duty-'))return shiftCommand(code.slice(5))
     if(martCommand(code))return
     if(storyCommand(code)||bankCommand(code)||phoneCommand(code))return
     if(code==='career'){careerMenu();return}
@@ -3586,6 +3664,7 @@ function visit(a){
         return
     }
     if(a.estate!=null)return realtor(a.estate)
+    if(a.duty)return shiftBrief(a.id)
     if(a.service)return callBoard(a.id)
     if(a.drive)return seat(true)
     if(a.id==='south')return southernStart()
@@ -3611,7 +3690,7 @@ function backCity(id){
     enterStreet(id);save()
 }
 function guideStreet(){
-    nearby=spots.find(a=>!a.inactive&&dist(a,walker)<5.05)
+    nearby=spots.find(a=>!a.inactive&&(a.x-walker.x)**2+(a.z-walker.z)**2<5.05**2)
     if(!nearby&&parkedCar&&dist(walker,parkedCar)<3.8)nearby={id:'ride',name:'Личный автомобиль',act:'Сесть за руль',place:models[account.motor].title}
     if(requestCar?.arrived&&dist(walker,requestCar)<7)nearby={id:'respond',name:requestCar.name,act:'Поговорить',place:'Экипаж на месте'}
     if(nearby===destination)destination=null
@@ -3621,7 +3700,7 @@ function guideStreet(){
     text('where',rankInfo()+'   /   День '+(account.days+1))
     text('time',timeText(360+minute))
     text('next',a?a.place:'Выбери работу на карте')
-    text('part',a?(nearby?a.name:'До входа  ·  '+round(dist(a,walker))+' м'):'7 профессий   /   G · Карта города')
+    text('part',a?(nearby?a.name:'До входа  ·  '+round(dist(a,walker))+' м'):'10 профессий   /   G · Карта города')
     show('pin',false)
     callIndicator()
     // Only sort the few pins in range. The selected destination always comes first.
@@ -5886,16 +5965,16 @@ const metro=(()=>{
     }
     for(const [i,r] of south.routes.entries())join(r.map(p=>vertex(p.x,p.z)),6.1,i===7,true)
     function project(p){
-        let near=Infinity,at
+        let near=Infinity,at,bestX,bestZ,bestT
         const options=roadTiles.get(tile(p.x,p.z))||lanes
         for(const seg of options){
             const {a,dx,dz,len}=seg
             const t=clip((p.x-a.x)*dx+(p.z-a.z)*dz,0,len)
             const x=a.x+t*dx,z=a.z+t*dz,d=(x-p.x)**2+(z-p.z)**2
-            if(d<near){near=d;at={x,z,t,seg,dx,dz,side:dx*(p.z-z)-dz*(p.x-x)}}
+            if(d<near){near=d;at=seg;bestX=x;bestZ=z;bestT=t}
         }
-        at.d=sqrt(near)
-        return at
+        const {dx,dz}=at
+        return {x:bestX,z:bestZ,t:bestT,seg:at,dx,dz,side:dx*(p.z-bestZ)-dz*(p.x-bestX),d:sqrt(near)}
     }
     const reverse=points.map(()=>[]),cache=new Map()
     links.forEach((arr,i)=>arr.forEach(([j,c])=>reverse[j].push([i,c])))
@@ -6375,8 +6454,8 @@ function reflectExterior(m,kind='glass'){
     return m
 }
 
-const rankNeeds={courier:1,taxi:2,bus:3,fire:4,rail:5,police:6,truck:10}
-const xpValues={courier:100,taxi:55,bus:95,fire:115,police:125,rail:140,truck:160,side:65,stream:45}
+const rankNeeds={courier:1,taxi:2,bus:3,fire:4,rail:5,police:6,crane:7,lift:8,drone:9,truck:10}
+const xpValues={courier:100,taxi:55,bus:95,fire:115,police:125,crane:130,lift:135,drone:110,rail:140,truck:160,side:65,stream:45}
 account.xp=demoVersion?900:clip(floor(Number(account.xp)||0),0,900)
 const rank=()=>1+floor(account.xp/100)
 const rankInfo=()=>demoVersion?'ТЕСТ · УР. 10':rank()===10?'Ур. 10 · Макс.':'Ур. '+rank()+' · '+account.xp%100+'/100'
@@ -6404,7 +6483,7 @@ function careerMenu(id=''){
     const title=id?spot(id).name+' · с '+rankNeeds[id]+' уровня':'Карьера'
     openMenu('career','<div class="row"><small>Город смен</small><b class="earned">'+rankInfo()+'</b></div><h2>'+title+'</h2>'+
         '<div class="rankTrack"><i style="width:'+100*account.xp/900+'%"></i></div><div class="milestones">'+rows+'</div>'+
-        (rank()<10?'<p>Каждые 100 очков опыта дают уровень. За доставку курьером +100, за побочное задание +65, за такси +55, за эфир +45, за автобус +95, за пожар +115, за патруль +125, за рейс на поезде +140.</p>':'<p>Все профессии открыты.'+(demoVersion?' Прогресс тестовой версии хранится отдельно.':'')+'</p>')+
+        (rank()<10?'<p>Каждые 100 очков опыта дают уровень. За доставку курьером +100, за побочное задание +65, за такси +55, за эфир +45, за автобус +95, за пожар +115, за патруль +125, за рейс на поезде +140, за кран +130, за погрузчик +135, за фотосъёмку +110.</p>':'<p>Все профессии открыты.'+(demoVersion?' Прогресс тестовой версии хранится отдельно.':'')+'</p>')+
         '<div class="pair">'+btn('resume','Закрыть')+btn('jobMap','Карта работ','yellow')+'</div>')
 }
 function checkJob(id){
@@ -8808,6 +8887,7 @@ function phoneHome(){
     if(!driving){
         all+=app('driveCar','car','За руль','#a3c4ff')+app('salon','key','Автосалон','#ffd4a2')+app('realty','home','Риелтор','#ffc2d6')+app('ringDrive','flag','Юг · кольцо','#9ed8bb')+
         app('taxi','taxi','Таксист','#efdc82')+app('busWork','bus','Автобус','#83e1df')+app('stationPolice','police','Патруль','#a6bafa')+app('stationFire','fire','Пожарный','#ffb18e')
+        all+=app('duty-crane','crane','Крановщик','#ffba50')+app('duty-lift','lift','Погрузчик','#86dbc1')+app('duty-drone','drone','Аэрофото','#8dcffb')
         if(inStudio())all+=app('studio','cam','Студия','#e5adff')
         if(novel.since)all+=app('myPress','novel','Мой цех','#b3dc89')
     }else{
@@ -9455,6 +9535,548 @@ function finishStream(){
 }
 
 addEventListener('resize',()=>{if(onAir&&overlay==='live')renderMessages()})
+
+// Blender exports are decoded on the first shift using a given machine.
+const dockPack=cityAssets.port
+const dockParts=new Map(),depots=new Map()
+function machine(parent,id,x=0,y=0,z=0){
+    let g=dockParts.get(id)
+    if(!g){
+        const [p,n,c,i]=dockPack[id]
+        g=new T.BufferGeometry()
+        const rgb=binary(c,Uint8Array)
+        for(let j=0;j<rgb.length;j++)rgb[j]=round(255*(rgb[j]/255)**2.2)
+        g.setAttribute('position',new T.BufferAttribute(Float32Array.from(binary(p,Int16Array),q=>q*.001),3))
+        g.setAttribute('normal',new T.BufferAttribute(binary(n,Int8Array),3,true))
+        g.setAttribute('color',new T.BufferAttribute(rgb,3,true))
+        g.setIndex(new T.BufferAttribute(binary(i,Uint16Array),1))
+        dockParts.set(id,g)
+    }
+    const a=shape(parent,g,paint,x,y,z,1,1,1)
+    a.castShadow=false
+    return a
+}
+function shiftSigns(s){
+    for(const a of spots)if(a.duty){
+        const o=group(s,a.x,.15,a.z-2.6*cos(a.yaw),a.yaw)
+        for(const k of [-1,1])box(o,iron,k*1.6,1.98,0,.094,3.96,.102)
+        box(o,0x263e53,0,3.23,0,3.98,1.16,.19)
+        box(o,shine(a.color),0,3.84,0,4,.074,.2)
+        label(o,a.place.toUpperCase(),0,3.25,.102,3.85,.64,'#24394a',a.color)
+        for(let k of [-1,1])box(o,0xffb13b,k*1.6,.66,0,.115,.47,.12)
+        bake(o)
+    }
+}
+const portColors=[0xd95937,0x128285,0x3b6694,0xb9975a]
+function freightBox(g,i,x,y,z,detail=true){
+    const c=portColors[i%4],p=group(g,x,y,z)
+    box(p,c,0,.9,0,3.86,1.8,1.91)
+    for(let k of [-1,1]){
+        for(let h of [.059,1.74])box(p,iron,0,h,.962*k,3.98,.081,.05)
+        for(let j=-1;j<2;j+=2)box(p,iron,1.93*j,.9,k*.961,.08,1.79,.084)
+        if(detail){
+            for(let j=-8;j<=8;j++)box(p,c,j*.21,.9,.962*k,.09,1.6,.048)
+            for(let j of [-.65,-.19,.19,.65])box(p,0xbfc6bf,1.941*k,.91,j,.038,1.682,.047)
+        }
+    }
+    if(detail){
+        for(let j=-8;j<=8;j++)box(p,c,j*.211,1.803,0,.069,.027,1.8)
+        label(p,'NORD   /   '+fmt(i+1),-.24,1.19,1.003,2.4,.53,'#152c41','#ffefcc')
+        shadow(p,0,0,6.1,3.54,.026)
+    }
+    return p
+}
+function floorBorder(g,x,y,z,w,d,c){
+    for(const k of [-1,1]){
+        box(g,c,x+w*k*.5,y,z,.097,.019,d)
+        box(g,c,x,y,z+d*k*.5,w,.019,.097)
+    }
+}
+function pallet(g,i){
+    const p=group(g)
+    for(let k=-1;k<=1;k++)box(p,0x9b694a,k*.68,.096,0,.143,.18,1.34)
+    for(let k=-2;k<=2;k++)box(p,0xd3a470,0,.213,.27*k,1.68,.083,.237)
+    for(let k of [-1,1])for(let q of [-1,1])for(let j of [0,1]){
+        box(p,j?0xd4a26b:0xc3915e,k*.386,.52+j*.54,.32*q,.751,.526,.624)
+        box(p,0x966343,k*.386,.52+j*.54,.64*q,.078,.515,.018)
+        box(p,0xefe3c4,k*.386+.16,.59+j*.54,.643*q,.195,.112,.022)
+    }
+    for(let k of [-1,1]){
+        box(p,portColors[i],k*.537,.797,0,.062,1.095,1.33)
+        box(p,0x2a474a,0,.886,k*.658,1.53,.087,.013)
+    }
+    shadow(p,0,0,2.52,2.14,.016)
+    return p
+}
+function makeTerminal(id){
+    if(depots.has(id))return depots.get(id)
+    const s=scene(false),base=group(s),cargo=[],wheel=[],ropes=[]
+    const sun=s.userData.sun
+    sun.position.set(30,53,-29)
+    sun.color.setHex(0xffdfbe);sun.intensity=2.37
+    Object.assign(sun.shadow.camera,{left:-37,right:37,top:37,bottom:-37})
+    sun.shadow.camera.updateProjectionMatrix();sun.shadow.mapSize.setScalar(1024)
+    s.fog=new T.FogExp2(0xe4c7b1,.009)
+    dome(s,0)
+    const ground=new T.MeshLambertMaterial({map:districtMap('asphalt').clone(),color:id==='lift'?0xaab3b8:0xa39f97})
+    // The city's asphalt map packs three unrelated noise channels. Read them as data.
+    ground.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+            vec3 wear=texture2D(map,vMapUv).rgb;
+            float slab=1.-step(.004,min(fract(vMapUv.x*2.),fract(vMapUv.y*2.)));
+            float albedo=.59+.53*wear.r+.1*wear.g+.11*wear.b;
+            diffuseColor.rgb*=albedo*(1.-slab*.21);
+        `)
+    }
+    ground.customProgramCacheKey=()=>'port-concrete-v22'
+    ground.map.wrapS=ground.map.wrapT=T.RepeatWrapping
+    ground.map.repeat.set(7,8);ground.map.needsUpdate=true
+    const light=shine(0xffcc66)
+    let fork,jib,winch,head,vehicle,contact
+    if(id==='crane'){
+        // Barge, concrete apron, storage rows and a distant port skyline.
+        box(base,0x327985,0,-.96,-16,285,.095,197)
+        for(let i=0;i<158;i++)box(base,0x549898,-26+sin(i*79)*54,-.891,-43+32*sin(i*8),1.2+2*cos(i)**2,.012,.087)
+        box(base,0x5c6366,25,-.68,0,62,1.35,76)
+        const apron=face(s,ground,25,0,0,62,76,0,-pi/2);apron.receiveShadow=true
+        for(let j=0;j<30;j++){
+            box(base,j%2?0xe4b05e:0x26323b,-5.73,.044,16-j*1.5,.51,.074,1.493)
+            if(!(j%3))tube(base,iron,-5.66,.25,16-j*1.5,.195,.5)
+        }
+        for(let i=0;i<46;i++){
+            const h=7+(i*19)%28
+            box(base,pick([0x52667c,0x637886,0x5c7279],i),i*4.8-110,h/2-1,-73-i%5*7,4.6,h,8)
+        }
+        for(let k of [-1,1])for(let j=0;j<6;j++){
+            const x=k<0?-42:34,z=-6*j
+            tube(base,0xc0c6c2,x,6.5,z,2.91,13,2.84,16);tube(base,iron,x,11,z,2.95,.58,2.95,16)
+        }
+        for(let x of [19,23.2,27.4])for(let j=0;j<10;j++)for(let level=0;level<1+(j%3);level++)
+            freightBox(base,j+level+round(x),x,.04+level*1.82,-j*2.15,false)
+        box(base,0xa34337,-11.8,-.52,-10,9.3,1.3,29)
+        box(base,0x203949,-11.8,.38,-10,9.3,1.14,29)
+        box(base,0x526879,-11.8,.96,-10,9.31,.08,29)
+        for(let x of [-16.38,-7.22]){
+            box(base,0xecc270,x,1.23,-10,.146,.55,29)
+            for(let z=2;z>-25;z-=2)tube(base,0x151d23,x,.076,z,.413,.48,.413,12,0,pi/2)
+        }
+        box(base,0xe7dcca,-11.8,2.33,-21.59,6.1,2.73,3.8)
+        box(base,0x30516b,-11.8,4.2,-21.59,6.8,1.23,3.87)
+        box(base,0xf2eee1,-11.8,4.93,-21.59,7.23,.27,4.12)
+        for(let j=-3;j<=3;j++)box(base,linen,-11.8+j*.91,4.23,-19.646,.093,1.26,.086)
+        label(base,'СЕВЕР   04',-11.8,2.29,-19.666,4.22,.91)
+        rod(base,iron,[-11.8,4.99,-21],[-11.8,9,-21],.081)
+        for(let j=0;j<3;j++){
+            const z=-5-j*5.45
+            floorBorder(base,-11.8,1.025,z,4.55,2.68,0xd8d1b3)
+            floorBorder(base,11.8,.024,z,4.55,2.68,0xffce68)
+            label(base,'B'+(j+1),15.26,.035,z,1.48,.93,'#284056','#ffdc91').rotation.x=-pi/2
+            cargo.push(bake(freightBox(s,j,0,0,0)))
+        }
+        machine(s,'tower')
+        // Landing strip and safety line between the pier and the storage lanes.
+        for(let i=0;i<18;i++)box(base,0xffcf6d,7.8,.031,7-i*1.65,.115,.016,1.08)
+        for(let i=0;i<24;i++)box(base,0xebd2a7,-4.88,.03,10-i*1.82,.094,.015,1.12)
+        jib=group(s,0,17.5,0);machine(jib,'jib')
+        winch=group(jib);box(winch,iron,0,-.241,0,1.83,.42,.87)
+        head=group(s);machine(head,'spreader')
+        for(let j of [-1,1])ropes.push(tube(s,iron,0,0,0,.037,1))
+        contact=shadow(s,0,0,5.08,2.65,.032)
+        shadow(base,0,0,9,10,.031)
+    }else{
+        box(base,0x647180,0,-.23,0,47,.44,44)
+        const pad=face(s,ground,0,0,0,47,44,0,-pi/2);pad.receiveShadow=true
+        for(let k of [-1,1]){
+            // Low rails leave a clear line of sight from either end of the aisle.
+            box(base,iron,k*12,.29,0,.17,.58,22)
+            box(base,0xffbb39,k*12,.62,0,.21,.103,22)
+            for(let i=-2;i<=2;i++){
+                for(let z of [4*i-1.94,4*i+1.94])for(let x of [13,15])box(base,0x3e608d,x*k,3.13,z,.128,6.26,.134)
+                for(let j=0;j<4;j++){
+                    box(base,0xfb802c,k*14,.135+1.64*j,i*4,2.36,.138,3.91)
+                    for(let n of [-1,1])box(base,pick([0xc3a17d,0xc2b7a3,0x8097ae],i+j+n+9),k*14,.81+1.64*j,i*4+n*.92,1.73,1.19,1.716)
+                }
+            }
+            box(base,0x41607a,0,3.4,k*18,38,7.3,.24)
+            box(base,0x98b9ce,0,5.47,k*17.84,37,1.59,.1)
+            for(let i=-5;i<=5;i++)box(base,iron,i*3.51,3.4,k*17.7,.215,8,.352)
+            for(let i=-1;i<=1;i++){
+                box(base,0x284252,i*6,2,k*17.71,4.62,4.29,.49)
+                for(let j=0;j<10;j++)box(base,0x617b8a,i*6,j*.38+.21,k*17.42,4.12,.34,.11)
+                label(base,(k<0?'ПРИЁМ   A':'ОТГРУЗКА   B')+(i+2),i*6,4.41,k*17.36,4.37,.68,'#183448','#ffcb5d',k<0?0:pi)
+                floorBorder(base,i*6,.024,k*7.9,2.68,2.58,k<0?0xc6f6eb:0xfccb5f)
+            }
+            for(let j=-6;j<=6;j++)box(base,0xc2c3ad,k*10.99,.018,j*1.63,.148,.025,.91)
+        }
+        for(const z of [-5.9,5.9])for(let i=-9;i<=9;i++)box(base,0xf5c84f,i,.032,z,.6,.015,.098)
+        for(let j=0;j<3;j++){
+            const x=(j-1)*6,h=liftDeck(j)
+            box(base,0x50687a,x,h/2,7.9,2.21,h,2.09)
+            box(base,0xffba39,x,h-.056,7.9,2.28,.116,2.2)
+            for(let k of [-1,1])label(base,'B'+(j+1),x,h*.5,7.9+k*1.059,1.33,min(.514,h*.55),'#223b49','white',k>0?0:pi)
+            cargo.push(bake(pallet(s,j)))
+        }
+        vehicle=group(s);machine(vehicle,'lift');fork=machine(vehicle,'fork',0,.1,-1.47)
+        for(let j of [-1,1])for(let k of [-1,1])wheel.push(machine(vehicle,'tire',.72*j,.365,k*.8))
+        shadow(vehicle,0,0,3.04,4.49,.031)
+        box(vehicle,light,.5,2.82,.79,.153,.136,.153)
+    }
+    bake(base);base.updateMatrixWorld(true)
+    base.matrixWorldAutoUpdate=false;s.matrixAutoUpdate=false
+    const mark=group(s)
+    floorBorder(mark,0,0,0,id==='lift'?2.54:4.48,id==='lift'?2.52:2.55,shine(0x5affd9))
+    bake(mark)
+    for(const obj of cargo)for(const m of obj.children)m.castShadow=false
+    const depot={s,head,fork,wheel,jib,winch,ropes,cargo,vehicle,contact,mark}
+    depots.set(id,depot);return depot
+}
+function liftDeck(slot){return .48+slot*.49}
+
+
+Object.assign(paths,{
+ crane:'<path d="M3 21h9M6 21V6l3-4 3 4H2v3h20V6H12M10 10v11m-4-7 4 4m-4-8 4 4m8-5v5c3 2-1 5-2 2"/>',
+ lift:'<path d="M2 17v-6h8v6m-5-6V5h6l3 7v5m3-14v15h5"/><circle cx="5" cy="18" r="2"/><circle cx="12" cy="18" r="2"/>',
+ drone:'<path d="m6 6 12 12M6 18 18 6"/><circle cx="6" cy="6" r="3.3"/><circle cx="18" cy="6" r="3.3"/><circle cx="6" cy="18" r="3.3"/><circle cx="18" cy="18" r="3.3"/>'
+})
+const shiftBook={
+ crane:{name:'Крановщик',place:'Порт «Север»',x:-549,z:204,yaw:pi,color:'#ffbc52',fee:16500,bonus:1200,
+    info:'Выгрузи три контейнера с баржи. Совмести захват с меткой, опусти его и закрепи груз. Подними груз до безопасной высоты, перенеси на причал и опусти в нужный сектор.',
+    keys:'A / D поворачивают стрелу, W / S двигают тележку от башни и обратно. R поднимает захват, Q опускает. E закрепляет или отпускает груз.'},
+ lift:{name:'Водитель погрузчика',place:'Склад «Вектор»',x:-153,z:-312,yaw:0,color:'#6ce3be',fee:14400,bonus:1000,
+    info:'Развези три палеты по местам отгрузки. Подъезжай вилами вперёд. Подними палету, сдай назад и развернись к нужному подиуму. У каждого своя высота.',
+    keys:'W / S — ход и задний ход, A / D — поворот. R поднимает вилы, Q опускает. Остановись у метки и нажми E, чтобы взять или поставить палету.'},
+ drone:{name:'Аэрофотограф',place:'Студия «Высота»',x:-81,z:-144,yaw:0,color:'#8ecbff',fee:9600,bonus:900,
+    info:'Сними три городских объекта с дрона. Веди камеру по указателю, набери заданную высоту и погаси скорость. В конце смены получишь серию из трёх фотографий.',
+    keys:'W / S — север и юг, A / D — запад и восток. R поднимает дрон, Q опускает. Когда рамка станет зелёной, нажми E для снимка.'}
+}
+for(const [id,a] of Object.entries(shiftBook)){
+    spots.push({...a,id,icon:id,duty:true,act:'На смену',pay:rub(a.fee)+' + премия'})
+    account.income[id]??=0;account.shifts[id]??=0
+}
+const airTours=[
+ [['Депо Северное',-26,-32,45],['Дом с часами',-32,-76,62],['Бульвар у дома',76,32,55]],
+ [['Печатный цех',143,-248,57],['Таксопарк',163,-299,43],['Пожарное депо',51,-392,68]],
+ [['Автопарк',-178,-133,42],['Западный проспект',-286,-109,60],['Автосалон',-377,-296,49]]
+]
+let duty=null
+function shiftBrief(id){
+    if(duty||driving||task||!shiftBook[id]||!checkJob(id))return
+    const a=shiftBook[id]
+    openMenu('dutyBrief','<small>'+a.place+'　/　Ур. '+rankNeeds[id]+'</small><h2>'+a.name+'</h2><p>'+a.info+'</p><p>'+a.keys+' C меняет ракурс, Esc ставит смену на паузу.</p>'+
+    row('Полная смена',rub(a.fee))+row(id==='drone'?'За точное кадрирование':'За точную установку','до '+rub(3*a.bonus),'earned')+
+    '<div class="pair">'+btn('resume','Назад')+btn('duty-start-'+id,'Начать смену','yellow')+'</div>')
+}
+function shiftCommand(cmd){
+    if(Object.hasOwn(shiftBook,cmd)&&!task&&!driving)return shiftBrief(cmd)
+    if(cmd.startsWith('start-')&&overlay==='dutyBrief')return startShift(cmd.slice(6))
+    if(!duty)return
+    if(cmd==='pause')pauseShift()
+    else if(cmd==='leave'&&overlay==='dutyPause')endShift(false)
+    else if(cmd==='camera'&&overlay==='duty'){duty.view=!duty.view;duty.redraw=true;tone(522,.06)}
+    else if(cmd==='action'&&overlay==='duty')shiftAction()
+    else if(cmd==='full')full()
+}
+function pauseShift(){
+    if(!duty)return
+    if(overlay==='dutyPause'){
+        openMenu('duty','');prev=performance.now();duty.redraw=true;return
+    }
+    openMenu('dutyPause','<small>'+duty.a.place+'　·　'+duty.n+' из 3</small><h2>Смена на паузе</h2><p>'+duty.a.keys+'</p>'+
+        '<p>Если прервать смену, оплата и опыт за неё не начислятся.</p>'+btn('duty-pause','Продолжить','yellow')+btn('duty-leave','Прервать смену'))
+}
+function shiftKey(e){
+    const k=e.code
+    if(k==='KeyF')return full()
+    if(k==='KeyP'||k==='Escape'){e.preventDefault();pauseShift();return}
+    if(overlay!=='duty')return
+    if(['Space','Enter','KeyE'].includes(k)){e.preventDefault();shiftAction();return}
+    if(k==='KeyC')shiftCommand('camera')
+    else duty.keys.add(k)
+}
+function shiftHud(id){
+    const hud=$('duty')
+    const steer=id==='crane'?['Дальше','Влево','Вправо','Ближе']:id==='lift'?['Вперёд','Влево','Вправо','Назад']:['Север','Запад','Восток','Юг']
+    const key=(k,t,caption)=>'<button data-hold="Key'+k+'" aria-label="'+caption+'"><b>'+t+'</b><span>'+k+'</span></button>'
+    hud.innerHTML='<header><i>'+icon(id)+'</i><div><small>'+shiftBook[id].place+'　·　<span id="workCount"></span></small><strong id="workTitle"></strong><span id="workInfo"></span></div></header>'+
+        '<nav><button data-d="camera" aria-label="Ракурс">'+icon('cam')+'<span>C</span></button><button data-d="full" aria-label="Полный экран">'+icon('full')+'</button><button data-d="pause" aria-label="Пауза">'+icon('pause')+'</button></nav>'+
+        '<div id="workAim" aria-hidden="true"></div><div id="workTag"></div><div id="workPhotos"></div>'+
+        '<div class="workPad">'+key('W','↑',steer[0])+key('A','←',steer[1])+key('D','→',steer[2])+key('S','↓',steer[3])+'</div>'+
+        '<div class="workLift">'+key('R','▲ Поднять','Поднять')+key('Q','▼ Опустить','Опустить')+'</div>'+
+        '<div class="workCenter"><div id="workHint"></div><button data-d="action" id="workAct"></button></div>'
+    for(const b of hud.querySelectorAll('[data-hold]')){
+        b.onpointerdown=e=>{
+            if(overlay!=='duty')return
+            b.setPointerCapture(e.pointerId);touchKeys.set(e.pointerId,b.dataset.hold);b.classList.add('pressed')
+        }
+        b.onlostpointercapture=b.onpointercancel=b.onpointerup=e=>{touchKeys.delete(e.pointerId);b.classList.remove('pressed')}
+    }
+    hud.onclick=e=>{const code=e.target.closest('button')?.dataset.d;if(code)shiftCommand(code)}
+}
+function startShift(id){
+    if(!Object.hasOwn(shiftBook,id)||duty||driving||task||!checkJob(id))return
+    clearResponder()
+    if(mode!=='street'||dist(walker,spot(id))>5.1)enterStreet(id,true)
+    destination=null;clearControls()
+    const turn=account.shifts[id],a=shiftBook[id],air=id==='drone',crane=id==='crane'
+    const dock=air?null:makeTerminal(id)
+    const d=duty={id,a,air,crane,dock,n:0,turn,points:0,photos:[],keys:new Set(),view:false,redraw:true,
+        cx:0,cz:3.6,yaw:crane?-.34:0,r:10,x:air?a.x:0,z:air?a.z:3.6,y:air?50:crane?6:.08,
+        vx:0,vz:0,vy:0,power:0,roll:0,loaded:false,clock:0,flash:0,shot:false,wind:0,focus:v3(),look:v3(),
+        fov:eye.fov,player:boulevard.userData.player?.visible}
+    if(air){
+        if(boulevard.userData.player)boulevard.userData.player.visible=false
+        d.tour=airTours[turn%airTours.length]
+    }else{
+        d.orders=[0,1,2].map((j)=>{
+            const i=(j+turn)%3,b=(i+(turn%2?2:1))%3
+            return {i,b,from:crane?{x:-11.8,z:-5-i*5.45,y:2.8}:{x:(i-1)*6,z:-7.9,y:.06},
+                to:crane?{x:11.8,z:-5-b*5.45,y:1.8}:{x:(b-1)*6,z:7.9,y:liftDeck(b)+.03}}
+        })
+        for(const q of d.orders)dock.cargo[q.i].position.set(q.from.x,crane?1:.018,q.from.z)
+        for(const o of dock.cargo)o.rotation.y=0
+    }
+    shiftHud(id);openMenu('duty','');renderer.shadowMap.needsUpdate=true
+    shiftFrame(0);prev=performance.now();tone(489)
+}
+function shiftTarget(d){
+    if(d.air){
+        const [name,x,z,y]=d.tour[d.n]
+        return {x,z,y,name}
+    }
+    return d.loaded?d.orders[d.n].to:d.orders[d.n].from
+}
+function shiftState(d){
+    const q=shiftTarget(d),dx=q.x-d.x,dz=q.z-d.z,dy=q.y-d.y
+    const h=hypot(dx,dz),v=hypot(d.vx,d.vz,d.vy)
+    let ready=false,precise=false,hint='',tag='',action='',title='',info=''
+    const distStr=n=>abs(n).toFixed(1).replace('.',',')+' м'
+    const vertical=Math.abs(dy)>(d.air?3:.27)
+    const adjust=dy>0?'R · Подними на ':'Q · Опусти на '
+    if(d.air){
+        ready=h<8&&!vertical&&v<2.1
+        precise=h<3&&abs(dy)<1.6
+        title=q.name;action='Снять кадр'
+        tag=distStr(h)
+        info='Высота '+distStr(d.y)+'　/　Нужно '+distStr(q.y)
+        hint=h>=8?[(abs(dx)>3?(dx>0?'D →':'A ←')+' '+round(abs(dx))+' м':''),(abs(dz)>3?(dz>0?'S ↓':'W ↑')+' '+round(abs(dz))+' м':'')].join('　'):
+           vertical?adjust+distStr(dy):v>=2.1?'Отпусти кнопки и стабилизируй дрон':'Всё в кадре'
+    }else{
+        const {i,b}=d.orders[d.n],item=d.crane?'Контейнер':'Палета'
+        title=item+' A'+(i+1)+'　→　B'+(b+1)
+        action=d.loaded?'Установить':d.crane?'Закрепить':'Взять палету'
+        tag=(d.loaded?'B'+(b+1):'A'+(i+1))+' · '+distStr(h)
+        info=(d.crane?'Захват ':'Вилы ')+distStr(d.y)+'　/　Цель '+distStr(q.y)
+        const tolerance=d.crane?1.12:.98
+        const safe=d.crane?4.25:.38
+        ready=h<tolerance&&!vertical&&(!d.loaded||d.raised)&&v<(d.crane?1.38:.95)
+        precise=h<tolerance*.58&&abs(dy)<.155
+        if(ready)hint='Метка совмещена'
+        else if(d.loaded&&(!d.raised||d.y<safe-.02&&h>tolerance))hint='R · Подними груз до '+distStr(safe)
+        else if(h<tolerance)hint=vertical?adjust+distStr(dy):'Остановись на метке'
+        else if(d.crane){
+            const da=atan2(q.x,-q.z)-d.yaw,dr=hypot(q.x,q.z)-d.r
+            hint=(abs(da)*d.r>.57?(da>0?'D · Вправо':'A · Влево'):'')+
+                (abs(dr)>.57?'　'+(dr>0?'W · Дальше':'S · Ближе')+' '+distStr(dr):'')
+        }else{
+            const dir=atan2(dx,-dz)-d.yaw
+            hint=cos(dir)>.96?'W · Вперёд '+distStr(h):sin(dir)>0?'D · Поверни направо':'A · Поверни налево'
+        }
+    }
+    return {q,ready,precise,hint,tag,action,title,info,h}
+}
+function moveShift(d,dt){
+    const down=k=>d.keys.has(k)||pressed(k)
+    const x=+(down('KeyD')||down('ArrowRight'))-+(down('KeyA')||down('ArrowLeft'))
+    const z=+(down('KeyW')||down('ArrowUp'))-+(down('KeyS')||down('ArrowDown'))
+    const up=+down('KeyR')-down('KeyQ')
+    const speed=d.air?30:d.crane?5.8:5.25
+    const aim=shiftTarget(d)
+    const idle=!x&&!z&&!up
+    const prevX=d.x,prevZ=d.z,prevY=d.y
+    const power=1-exp(-dt*(idle?12:7))
+    d.vx=mix(d.vx,x*(d.air?speed:d.crane?.59:1.86),power)
+    d.vz=mix(d.vz,z*speed,power)
+    d.vy=mix(d.vy,up*(d.air?12:d.crane?3.09:1.35),power)
+    if(idle)for(const k of ['vx','vy','vz'])if(abs(d[k])<.009)d[k]=0
+    d.power=mix(d.power,idle?0:1,power)
+    const delta=aim.y-d.y,close=abs(delta)<(d.air?4:d.crane?.85:.44)
+    let y=d.y+d.vy*dt*(close&&delta*d.vy>0?.66:1)
+    if(d.air){
+        d.x=clip(d.x+d.vx*dt,-485,240);d.z=clip(d.z-d.vz*dt,-480,152);d.y=clip(y,35,82)
+    }else if(d.crane){
+        const near=dist(d,aim)<1.12
+        if(!d.loaded||d.y>=4.249||near){
+            d.yaw=clip(d.yaw+d.vx*dt,-1.37,1.37)
+            d.r=clip(d.r+d.vz*dt,6.1,20.05)
+        }
+        d.x=sin(d.yaw)*d.r;d.z=-cos(d.yaw)*d.r
+        d.y=clip(y,d.loaded?(near?1.8:min(4.25,d.y)):2.8,12.5)
+    }else{
+        const moving=!d.loaded||d.y>=.379||dist(d,aim)<.98
+        if(moving){
+            d.yaw+=d.vx*dt
+            const ds=d.vz*dt*(d.loaded?.83:1)
+            const a=sin(d.yaw),b=-cos(d.yaw)
+            let tx=clip(d.cx+a*ds,-10.31,10.31),tz=clip(d.cz+b*ds,-10.01,10.01)
+            const clear=(x,z)=>d.orders.every((o,j)=>{
+                const far=q=>abs(x-q.x)>1.95||abs(z-q.z)>1.86
+                return far(o.to)&&(j<d.n||j===d.n&&d.loaded||far(o.from))
+            })
+            if(clear(tx,tz)){d.cx=tx;d.cz=tz;d.roll-=ds/.366}
+            else d.vz=0
+        }
+        d.x=d.cx+sin(d.yaw)*2.12;d.z=d.cz-cos(d.yaw)*2.12
+        d.y=clip(y,d.loaded?min(.38,d.y):.06,2.38)
+    }
+    if(!d.air&&d.loaded&&d.y>=(d.crane?4.249:.379))d.raised=true
+    // Wait for the player to lift the cargo, then keep it clear until the drop marker.
+    if(!d.air&&d.loaded&&d.raised){
+        const floorY=dist(d,aim)<(d.crane?1.12:.98)?aim.y:d.crane?4.25:.38
+        d.y=max(d.y,floorY)
+    }
+    if(!d.air&&d.loaded&&d.y< (d.crane?4.249:.379)&&!d.raised)d.y=max(d.y,d.orders[d.n].from.y)
+    if(prevX!==d.x||prevZ!==d.z||prevY!==d.y||!idle||d.vx||d.vz||d.vy)d.redraw=true
+}
+
+function shiftAction(){
+    const d=duty
+    if(!d||overlay!=='duty'||d.shot)return
+    const a=shiftState(d)
+    if(!a.ready){tone(156,.09);$('workHint').animate([{color:'#ffc15e'},{color:'white'}],350);return}
+    if(d.air){
+        d.shot=true;d.redraw=true;return
+    }
+    const p=d.dock.cargo[d.orders[d.n].i]
+    if(!d.loaded){
+        d.loaded=true;d.raised=false
+        d.y=a.q.y;d.redraw=true;tone(225,.19,.15,'triangle');return
+    }
+    p.rotation.y=0;p.position.set(a.q.x,d.crane?0:a.q.y-.03,a.q.z)
+    d.loaded=false;d.raised=false
+    advanceShift(d,a.precise)
+}
+function advanceShift(d,precise){
+    if(precise)d.points++
+    d.redraw=true;d.n++
+    tone(523,.12);tone(781,.12,.08,'sine',.075)
+    if(d.n===3)return endShift(true)
+    if(!d.air){
+        d.vy=0
+        if(d.crane)d.y=max(d.y,2.8)
+    }
+}
+function endShift(done){
+    const d=duty
+    if(!d||done&&d.n!==3)return
+    clearControls();duty=null;show('duty',false);$('duty').replaceChildren()
+    eye.fov=d.fov;eye.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true
+    if(boulevard.userData.player)boulevard.userData.player.visible=!!d.player
+    courier.street(0,walker);closeMenu();draw()
+    if(!done){notify('Смена прервана');return}
+    const bonus=d.a.bonus*d.points,total=d.a.fee+bonus
+    account.shifts[d.id]++;account.income[d.id]+=total;account.cash+=total
+    minute+=55;if(minute>890){account.days++;minute=0}
+    const xp=earnXP(d.id)
+    save()
+    openMenu('reward','<small>'+d.a.name+'　·　3 из 3</small><h2>Смена завершена</h2>'+
+        (d.air?'<div class="workGallery"></div>':'')+row('Оплата',rub(d.a.fee))+row('За точность　'+d.points+' / 3',rub(bonus))+row('Опыт','+'+xp)+row('Итого',rub(total),'earned')+
+        '<div class="pair">'+btn('resume','В город','yellow')+btn('duty-'+d.id,'Новая смена')+'</div>')
+    if(d.air)document.querySelector('.workGallery').append(...d.photos)
+}
+function renderTerminal(d,st){
+    const {head,fork,wheel,jib,winch,ropes,cargo,vehicle,contact,mark}=d.dock
+    const c=d.crane,cam=d.view
+    const q=st.q,obj=cargo[d.orders[d.n].i]
+    mark.position.set(q.x,c?d.loaded?.046:1.04:.047,q.z)
+    if(d.loaded){
+        obj.position.set(d.x,c?d.y-1.8:d.y+.024,d.z)
+        obj.rotation.y=c?0:-d.yaw
+    }
+    if(c){
+        head.position.set(d.x,d.y,d.z)
+        jib.rotation.y=-d.yaw;winch.position.z=-d.r
+        for(let j=0;j<2;j++){
+            const l=16.31-d.y
+            ropes[j].scale.y=l;ropes[j].position.set(d.x+(j-.5)*.62,d.y+.867+l*.5,d.z)
+            ropes[j].visible=!cam
+        }
+        // The crew's second camera looks underneath the boom.
+        jib.visible=!cam;contact.position.set(d.x,d.x<-6?.98:.036,d.z)
+        if(cam){
+            eye.position.set(d.x,19.5,d.z+1.9);eye.lookAt(d.x,0,d.z)
+        }else{
+            eye.position.set(0,23,21+max(0,1.58-eye.aspect)*19)
+            eye.lookAt(0,3.8,-8)
+        }
+    }else{
+        vehicle.position.set(d.cx,.02,d.cz);vehicle.rotation.y=-d.yaw
+        fork.position.y=d.y
+        for(const m of wheel)m.rotation.x=d.roll
+        if(cam){
+            eye.position.set(d.cx,18,d.cz+.16);eye.lookAt(d.cx,0,d.cz)
+        }else{
+            const sx=sin(d.yaw),sz=-cos(d.yaw)
+            eye.position.set(d.cx-sx*6.3,4.35,d.cz-sz*6.3)
+            eye.lookAt(d.cx+sx*3.1,1,d.cz+sz*3.1)
+        }
+    }
+    d.focus.set(d.x,d.y+(c?.82:.13),d.z)
+    d.look.set(q.x,q.y+(c?.76:.53),q.z)
+    useWorld(d.dock.s)
+}
+function shiftMarker(point,tag){
+    const p=target.copy(point).project(eye)
+    const w=innerWidth,h=innerHeight,behind=p.z>1
+    let x=p.x,y=-p.y
+    if(behind){x=-x;y=1.6}
+    const scale=max(abs(x)/.79,abs(y)/.56,1)
+    tag.style.transform='translate3d('+round(w*(1+x/scale)/2)+'px,'+round(h*(1+y/scale)/2)+'px,0) translate(-50%,-50%)'
+    return scale>1?(abs(x)>abs(y)?x<0?'← ':'→ ':y<0?'↑ ':'↓ '):''
+}
+function shiftFrame(dt){
+    const d=duty
+    if(!d||overlay!=='duty')return
+    if(!d.air&&!dirty&&!d.redraw&&!d.keys.size&&!touchKeys.size&&!d.vx&&!d.vy&&!d.vz){
+        d.power=0
+        return
+    }
+    d.clock+=dt
+    let left=dt
+    do{
+        const t=min(left,.025);moveShift(d,t);left-=t
+    }while(left>1e-7)
+    if(!d.redraw&&!dirty&&!d.air)return
+    const st=shiftState(d),q=st.q
+    const fov=d.air?54:d.crane?48:57
+    if(eye.fov!==fov){eye.fov=fov;eye.updateProjectionMatrix()}
+    if(d.air){
+        // Keep the lens aimed at the same centre point when changing perspective.
+        courier.street(dt,d)
+        d.focus.set(d.x,1,d.z)
+        d.look.set(q.x,1,q.z)
+        eye.position.set(d.x,d.y,d.z+(d.view?.12:d.y*.59))
+        eye.lookAt(d.focus)
+        useWorld(boulevard)
+        if(d.shot){
+            const pic=document.createElement('canvas')
+            pic.width=384;pic.height=round(384/eye.aspect);pic.title=q.name
+            pic.getContext('2d').drawImage(renderer.domElement,0,0,pic.width,pic.height)
+            d.photos.push(pic);$('workPhotos').append(pic)
+            $('duty').animate([{backgroundColor:'#ffffff9c'},{backgroundColor:'transparent'}],285)
+            d.shot=false;advanceShift(d,st.precise);return
+        }
+    }else renderTerminal(d,st)
+    const hud=$('duty'),tag=$('workTag')
+    hud.classList.toggle('ready',st.ready)
+    text('workCount',(d.n+1)+' / 3')
+    text('workTitle',st.title);text('workInfo',st.info)
+    text('workHint',st.hint);text('workAct','E　 '+st.action)
+    shiftMarker(d.focus,$('workAim'))
+    const arrow=shiftMarker(d.look,tag)
+    text('workTag',arrow+st.tag)
+    tag.hidden=st.ready
+    d.redraw=dirty=false
+}
 
 function courierModule(ui,bank,persist){
 ui.innerHTML="<style>:host{color-scheme:dark;--y:#ffcb30;--mint:#70e1c4;--red:#ff8c73;--nav:#121728;--line:#ffffff22;--glass:#10172bea;--pad:clamp(16px,3vw,52px);font:16px Arial,\"Liberation Sans\",sans-serif}\n*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:manipulation}\n:host{margin:0;overscroll-behavior:none;color:#fff;background:#10152b;overflow:hidden}\n[hidden]{display:none!important}\n#game,#hud,#menu,#load,#shade{position:fixed;inset:0;width:100%;height:100%}\n#game,#hud{touch-action:none}\nbutton{color:white;border:1px solid var(--line);font:inherit;font-weight:700;cursor:pointer;background:#192035df;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:12px 19px;border-radius:14px;transition:background .15s,transform .15s;white-space:nowrap;box-shadow:0 3px 4px #0709211f}\nbutton:active,.held{transform:translateY(2px);background:#414d6c}\nbutton:focus-visible{outline:3px solid white;outline-offset:3px}\nsvg{width:1.28em;height:1.28em;flex-shrink:0;display:block}\ni{font-style:normal;display:inline-flex}\n.square{font-size:18px;padding:0;width:46px;height:46px;background:#131a2bd9;border-radius:50%}\n.yellow{color:#141b2d;background:var(--y);border:0;box-shadow:0 4px 0 #de8416,0 6px 21px #100a2238;font-weight:900}\n@media (hover:hover){button:hover{background:#364061;transform:translateY(-2px)}button.yellow:hover,.floor:hover{background:#ffdf5d;color:#181d31}}\n#menu{background:url(data:,) 52% 50%/cover}\n#menu:before{content:\"\";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(6,11,30,.61),rgba(8,13,31,.32) 30%,transparent 62%),linear-gradient(0deg,#070e23a3,transparent 23%)}\n.brand,.welcome,#stats{position:absolute;left:6.8vw}\n.brand{top:6.5%;display:flex;align-items:center;gap:13px;font-weight:900;text-transform:uppercase;letter-spacing:.161em;font-size:clamp(13px,1.19vw,22px);text-shadow:0 2px 6px #0006}\n.brand i,#load i{background:var(--y);border-radius:11px;width:2.012em;height:2.012em;align-items:center;justify-content:center;transform:skewX(-9deg);color:#171a2f}\n.brand i svg{width:1.5em;height:1.5em}\n.welcome{top:50.8%;transform:translateY(-50%);width:min(42vw,85vh,810px)}\nh1{margin:0 0 min(4.5vh,47px) -1.7%;filter:drop-shadow(3px 6px 0 #10122677)}\nh1 svg{width:100%;height:auto}\n.menuButtons{display:flex;flex-direction:column;gap:clamp(10px,1.8vh,19px);width:min(67%,370px)}\n.menuButtons button{justify-content:flex-start;padding:0 11%;height:clamp(46px,7.03vh,74px);font-size:clamp(17px,1.53vw,26px);gap:.9em;background-color:#13192fd9;backdrop-filter:blur(8px);border:1px solid #ffffff45;border-radius:16px;box-shadow:0 5px 18px #0910282a}\n.menuButtons .yellow{height:clamp(52px,8.52vh,88px);font-size:clamp(18px,1.91vw,31px);border:none;background:var(--y);box-shadow:0 5px #d9831f,0 11px 22px #0f122652;margin-bottom:.6vh}\n.menuButtons button:hover{background-color:#303954}\n.menuButtons .yellow:hover{background:#ffdc60}\n.menuButtons i{color:#ffcf41}\n.menuButtons .yellow i{color:inherit}\n#stats{bottom:4.7%;background:none;border:none;padding:0;box-shadow:none;color:#eff0fa;font-size:1rem}\n#stats i{color:var(--y)}\n#tools,#corner{position:fixed;right:4.2vw;top:5.1%;display:flex;gap:10px;align-items:center}\n#cash{background:#12192bdf;min-height:46px;font-size:18px;padding:10px 19px;border-radius:30px}\n#cash i{color:var(--y)}\n#corner{right:var(--pad);top:var(--pad)}\n#load{z-index:7;display:flex;align-items:center;justify-content:center;background:#11182cf5;font-size:22px;font-weight:800;gap:15px}\n#load i{animation:pulse 1s infinite alternate}\n@keyframes pulse{to{transform:translateX(-10px) skewX(-15deg)}}\n#shade{z-index:6;background:linear-gradient(60deg,#0b0e22c2,#15193375);display:flex;justify-content:center;align-items:center;padding:clamp(10px,4vh,48px) 16px;backdrop-filter:blur(8px)}\n#panel{width:min(100%,505px);max-height:100%;overflow:auto;overscroll-behavior:contain;border-radius:26px;padding:clamp(19px,2.4vw,36px);background:#131a2d;border:1px solid #ffffff30;box-shadow:0 15px 80px #03061c66;scrollbar-color:#58627e transparent}\nheader{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}\nh2{font-size:clamp(26px,2.39vw,40px);margin:0;letter-spacing:-.043em;font-weight:900;line-height:1.05}\n#dismiss{width:39px;height:39px;min-height:39px;background:#ffffff0b}\n#content>button{width:100%;margin-top:11px;font-size:17px;white-space:normal;min-height:51px}\n#content>button:not(.yellow){background:#28334a}\n#content>button:not(.yellow):hover{background:#374360}\np{line-height:1.46;margin:10px 0}\n.muted,.tiny,small{color:#c1cada}\n.tiny,small{font-size:14px}\n.lost,.bad,.red{color:var(--red)}\n#shade.orders #panel{width:min(1055px,97vw)}\n.options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0 7px}\n.order{border:1px solid #ffffff26;display:flex;flex-direction:column;background:#202a40;border-radius:18px;overflow:hidden;min-width:0}\n.order .thumb{width:100%;aspect-ratio:2.22;object-fit:cover;display:block}\n.details{padding:18px;display:flex;flex-direction:column;flex:1}\nh3{font-size:22px;letter-spacing:-.026em;margin:0 0 6px}\n.details>button{margin-top:auto;font-size:17px}\n.details p{color:#ced6e7;font-size:15px;flex:1}\n.details aside{border-top:1px solid #ffffff29;padding-top:12px;margin:5px 0 19px;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}\n.details aside b{color:var(--mint);font-size:14px}\n.tag{color:var(--y);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:800;margin-bottom:10px}\n.tag svg{width:16px;height:16px}\n.floors{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:22px 0}\n.floor{font-size:24px;min-height:60px;background:#2c3954}\n.here{box-shadow:inset 0 0 0 2px var(--y);color:var(--y)}\n.quote{font-size:18px;line-height:1.46}\n#shade.client{justify-content:flex-end;backdrop-filter:none;padding-right:4vw;background:linear-gradient(90deg,transparent 27%,#08152f91)}\n#shade.client #panel{width:min(46%,486px);background:#121a2cf5}\n.mood{font-weight:700;color:var(--mint)}.mood.red{color:var(--red)}\n.bill{margin:15px 0}\n.line{display:flex;gap:16px;padding:10px 0;justify-content:space-between;border-top:1px solid var(--line);align-items:center}\n.line b{white-space:nowrap}\n.total{font-size:22px;color:var(--y);font-weight:800}\n.entry{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line);padding:16px 0}\n.entry>i{color:var(--y);font-size:19px}\n.entry div{flex:1}.entry small{display:block;line-height:1.39;margin-top:3px}\n.entry button{padding:10px;font-size:15px}\n.ok{font-weight:800;color:var(--mint)}\n#hud{pointer-events:none}\n#hud button{pointer-events:auto}\n.glass,#toast,#guide{background:var(--glass);border-radius:18px;border:1px solid #ffffff29;box-shadow:0 4px 14px #1319382b}\n#mission{position:absolute;left:var(--pad);top:var(--pad);padding:15px 19px;font-size:16px}\n.row{display:flex;align-items:center;gap:8px;font-size:19px}\n.row i,#numbers i{color:var(--y)}\n#goal{margin:6px 0 12px;color:#d7e2eb}\n#numbers{display:flex;align-items:center;gap:6px;font-size:15px;font-variant-numeric:tabular-nums}\n#numbers svg{width:17px;height:17px}\n#numbers b{margin-right:8px}\n#numbers b:last-child{margin:0}\n#bonus{color:var(--mint)}\n#bonus.bad{color:var(--red)}\n#mapBox{width:clamp(135px,min(16vw,24vh),203px);position:absolute;bottom:var(--pad);right:var(--pad);padding:6px}\n#map{display:block;width:100%;border-radius:13px}\n#speed{font-size:16px;text-align:center;padding:5px 0;font-weight:800}\n#marker,#act,#guide,#toast{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}\n#marker{transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 3px #16213981);font-size:15px;gap:3px}\n#marker i{color:var(--y);font-size:31px}\n#marker svg{fill:#151932}\n#marker b{background:var(--y);color:#121933;padding:6px 10px;border-radius:10px}\n#toast{top:24%;background:#151c32f5;padding:11px 19px;max-width:90%;text-align:center;white-space:normal;font-weight:700}\n#toast:empty{display:none}\n#act{bottom:15%;font-size:18px;min-height:53px;z-index:4}\n#act:hover{transform:translate(-50%,-2px)}\n#act:disabled{background:#282f44;color:white;box-shadow:none}\n#guide{bottom:var(--pad);padding:12px 19px;font-size:14px;word-spacing:3px}\n#touch{display:none}#touch div{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:10px}\n.steer{left:4%}.gas{right:4%}\n#touch button{width:clamp(62px,9vw,100px);height:clamp(62px,12vh,96px);border:2px solid #ffffff6b;background:#141d36d9;padding:5px;border-radius:22px;touch-action:none;font-size:15px}\n#touch .steer button{font-size:46px;line-height:.51;padding-bottom:11px}\n#touch #forward{background:#ffcc2bf5;color:#11152b}\n#touch button.held{background:#527490}\n#touch #forward.held{background:#ffec96}\n@media(pointer:coarse),(max-width:860px){\n #guide{display:none}#touch{display:block}\n #mapBox{bottom:auto;top:calc(var(--pad) + 56px);width:clamp(115px,20vh,170px)}\n #speed{font-size:14px;padding:2px}\n #touch button{border-radius:17px}\n #mission{padding:12px 13px;font-size:14px}\n .row{font-size:16px}#numbers{font-size:14px}\n #goal{margin:5px 0 8px}\n #act{bottom:calc(18px + clamp(62px,12vh,96px) + 12px);max-width:94%;font-size:16px}\n #toast{top:auto;bottom:41%;max-width:76%;font-size:14px}\n .square{height:41px;width:41px;min-height:41px}\n}\n@media(max-width:980px){\n .details{padding:14px}.details h3{font-size:19px}\n .options{gap:9px}\n .menuButtons{width:82%}\n #panel{padding:18px}\n}\n@media(max-width:730px),(max-aspect-ratio:4/5){\n #menu{background-position:76% 50%}\n #menu:before{background-image:linear-gradient(0deg,#0b1027 0%,#0b1027df 24%,#0c142957 49%,transparent 68%),linear-gradient(180deg,#07112d99,transparent 30%)}\n .brand{top:3.1%;left:5vw;gap:6px;max-width:41%;font-size:11px;letter-spacing:.093em}\n .brand i{flex-shrink:0;width:27px;height:29px;font-size:15px}\n #tools{top:2.6%;gap:6px;right:4%}\n #cash{font-size:14px;min-height:39px;padding:8px 12px;gap:6px}\n .welcome{top:auto;bottom:10.1%;width:min(86vw,440px);left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center}\n h1{width:min(93%,48vh);margin-left:0;margin-bottom:2vh;filter:drop-shadow(3px 4px 0 #111b33) drop-shadow(0 0 16px #11204b85)}\n .menuButtons{width:100%;display:grid;grid-template-columns:1.15fr 1fr;gap:14px 10px}\n .menuButtons button{justify-content:center;gap:6px;font-size:15px;height:48px;padding:0 6px}\n .menuButtons .yellow{grid-column:span 2;font-size:20px;height:56px}\n #stats{bottom:2.2%;font-size:15px;width:100%;left:0}\n .options{display:flex;flex-direction:column}\n .order{position:relative}\n .order .thumb{width:28%;aspect-ratio:1.41;position:absolute;right:12px;top:12px;border-radius:12px;max-width:86px}\n .details{padding:13px 15px}\n .details p{margin:8px 0 8px;max-width:100%}\n .details h3{font-size:19px}\n .details aside{margin:3px 0 12px;padding-top:8px}\n .details button{min-height:40px;padding:8px}\n .tag{font-size:13px;margin:0 0 5px}\n .order small{max-width:68%;min-height:21px;margin-bottom:5px}\n #shade.client{align-items:flex-end;justify-content:center;background:linear-gradient(0deg,#091024bd,transparent 85%);padding:10px}\n #shade.client #panel{max-height:58%;width:min(460px,100%);border-radius:19px;padding:16px}\n #shade.client h2{font-size:22px}\n #shade.client header{margin-bottom:7px}\n #content>.answer{margin-top:7px;padding:10px;min-height:42px;font-size:15px}\n .quote{font-size:16px}\n #mission{max-width:calc(100% - 134px)}\n #numbers{font-size:13px;gap:4px}#numbers b{margin-right:2px}\n #mission .row{font-size:15px}\n #goal{font-size:14px}\n #touch button{width:clamp(57px,16vw,86px);height:74px;font-size:14px}\n #touch div{gap:6px}\n #toast{bottom:29%;font-size:14px}\n #mapBox{width:min(32vw,145px);top:132px}\n}\n@media(max-height:540px) and (orientation:landscape){\n .brand{top:4%;font-size:11px}\n #tools{top:4%}\n .welcome{width:43vw;bottom:auto;top:51%;transform:translateY(-50%);left:6.8vw;align-items:flex-start}\n .menuButtons{display:flex;gap:7px;width:min(36vw,258px)}\n .menuButtons button{height:clamp(33px,10.8vh,48px);min-height:0;font-size:15px;border-radius:11px;justify-content:flex-start;padding:0 9%}\n .menuButtons .yellow{height:clamp(40px,12.7vh,54px);font-size:17px}\n h1{width:min(96%,69vh);margin:0 0 2.4vh}\n #stats{font-size:13px;left:6.8%;bottom:1.3%;width:auto;min-height:31px}\n #menu{background-position:50% 50%}\n #mapBox{top:58px;width:111px}\n #mission{padding:9px 13px}#goal{margin:3px 0 5px}\n :host{--pad:12px}\n #touch button{width:73px;height:61px}\n #act{bottom:29px;min-height:45px;padding:9px 12px;font-size:15px}\n #toast{bottom:26%;max-width:56%}\n #shade.client{justify-content:flex-end;align-items:center}\n #shade.client #panel{width:46%;max-height:100%}\n #content>.answer{font-size:15px;padding:9px;margin-top:6px;min-height:38px}\n #shade.client header{margin-bottom:6px}\n .quote{font-size:16px}\n #panel{border-radius:18px;padding:15px}\n}\n@media(min-width:861px) and (hover:hover){\n #guide{left:var(--pad);transform:none;font-size:14px;background:#11182ece;font-weight:600;max-width:38vw;white-space:normal;line-height:1.55;word-spacing:1px}\n}\n@media(max-width:355px){\n #mission{max-width:calc(100% - 113px);padding:10px 8px}\n #numbers,.row{flex-wrap:wrap}\n #mapBox{width:102px;top:102px}\n .order .thumb{width:23%}\n .details h3{font-size:17px}\n}\n:host{position:fixed;inset:0;z-index:7;background:transparent;display:block}:host([hidden]){display:none!important}.orderLinks{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.orderLinks button{flex:auto;margin:0;padding:7px;min-height:36px;font-size:14px}#game{background:transparent}</style>\n<div id=\"game\"></div>\n<main id=\"menu\">\n <div class=\"brand\"><i data-i=\"bolt\"></i> Городской курьер</div>\n <div class=\"welcome\">\n  <h1></h1>\n  <div class=\"menuButtons\">\n   <button id=\"begin\" class=\"yellow\"><i data-i=\"start\"></i>Начать смену</button>\n   <button id=\"shop\"><i data-i=\"bag\"></i>Снаряжение</button>\n   <button id=\"help\"><i data-i=\"help\"></i>Как играть</button>\n  </div>\n </div>\n <button id=\"stats\"><i data-i=\"list\"></i><span id=\"record\">История доставок</span></button>\n</main>\n<div id=\"tools\"><button id=\"cash\" aria-label=\"Баланс и покупки\"><i data-i=\"wallet\"></i><span id=\"money\"></span></button><button id=\"sound\" class=\"square\" title=\"Звук (M)\"></button><button id=\"full\" class=\"square\" title=\"Полный экран (F)\" aria-label=\"Полный экран\" data-i=\"fs\"></button></div>\n<div id=\"hud\" hidden>\n <div id=\"mission\" class=\"glass\">\n  <div class=\"row\"><i data-i=\"pin\"></i><strong id=\"address\"></strong></div>\n  <div id=\"goal\"></div>\n  <div id=\"numbers\"><i data-i=\"clock\"></i><b id=\"time\"></b><i data-i=\"box\"></i><b id=\"health\"></b><b id=\"bonus\"></b></div>\n </div>\n <div id=\"corner\"><button id=\"cam\" class=\"square\" title=\"Камера (C)\" aria-label=\"Сменить камеру\" data-i=\"camera\"></button><button id=\"pause\" class=\"square\" title=\"Пауза (P)\" aria-label=\"Пауза\" data-i=\"pause\"></button></div>\n <div id=\"mapBox\" class=\"glass\"><canvas id=\"map\" width=\"344\" height=\"344\"></canvas><div id=\"speed\"></div></div>\n <div id=\"marker\"><i data-i=\"pin\"></i><b id=\"meter\"></b></div>\n <div id=\"toast\"></div>\n <button class=\"yellow\" id=\"act\" hidden></button>\n <div id=\"guide\"></div>\n <div id=\"touch\">\n  <div class=\"steer\"><button data-move=\"left\" aria-label=\"Налево\">‹</button><button data-move=\"right\" aria-label=\"Направо\">›</button></div>\n  <div class=\"gas\"><button data-move=\"down\" id=\"reverse\">Тормоз</button><button data-move=\"up\" id=\"forward\">Газ</button></div>\n </div>\n</div>\n<div id=\"shade\" hidden><section id=\"panel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"heading\"><header><h2 id=\"heading\"></h2><button id=\"dismiss\" class=\"square\" data-i=\"close\" aria-label=\"Закрыть\"></button></header><div id=\"content\"></div></section></div>\n<div id=\"load\" hidden><i data-i=\"bolt\"></i>Собираем заказ…</div>\n";
@@ -14574,7 +15196,7 @@ function releaseStick(){
     stickId=-1;stickX=stickZ=0;$('stick').style.transform=''
 }
 function clearControls(){
-    field?.keys.clear();raid?.keys.clear();held.clear();touchKeys.clear();drag=null;releaseStick()
+    duty?.keys.clear();field?.keys.clear();raid?.keys.clear();held.clear();touchKeys.clear();drag=null;releaseStick()
     for(let b of document.querySelectorAll('.pressed'))b.classList.remove('pressed')
 }
 function resetLook(){Object.assign(look,{yaw:0,pitch:0,radius:14})}
@@ -14772,6 +15394,7 @@ function controls(){
         if(k==='Space'||k.startsWith('Arrow'))e.preventDefault()
         if(e.repeat)return
         wake()
+        if(duty){shiftKey(e);return}
         const interact=['Enter','Space','KeyE'].includes(k)
         if(interact&&(conversation||film||raid||field||deskGame))e.preventDefault()
         if(conversation){
@@ -14818,7 +15441,7 @@ function controls(){
         const f={KeyH:'horn',KeyB:'assistBtn',KeyT:'fast',KeyV:'wipe'}
         if(f[k])feature(f[k])
     })
-    addEventListener('keyup',e=>{held.delete(keys[e.code]);raid?.keys.delete(e.code);field?.keys.delete(e.code)})
+    addEventListener('keyup',e=>{duty?.keys.delete(e.code);held.delete(keys[e.code]);raid?.keys.delete(e.code);field?.keys.delete(e.code)})
     $('modal').onclick=e=>{
         const cmd=e.target.closest('button')?.dataset.cmd
         if(cmd)commands(cmd)
@@ -14856,7 +15479,7 @@ function controls(){
     canvas.oncontextmenu=e=>e.preventDefault()
     addEventListener('blur',clearControls)
     document.addEventListener('visibilitychange',()=>{
-        if(document.hidden){clearControls();if(overlay==='live')pauseLive();if((mode==='rail'||driving)&&!overlay)pause();acoustics()}
+        if(document.hidden){clearControls();if(overlay==='duty')pauseShift();if(overlay==='live')pauseLive();if((mode==='rail'||driving)&&!overlay)pause();acoustics()}
         prev=performance.now()
     })
 }
@@ -14896,7 +15519,8 @@ function tick(t){
             text('callPin',requestCar.name+' · '+(requestCar.arrived?(d<7?'Поговорить · E':'На месте · '+round(d)+' м'):'Едут · '+round(d)+' м'))
         }
     }
-    if(conversation)animateExchange(dt)
+    if(duty){if(overlay==='duty')shiftFrame(dt)}
+    else if(conversation)animateExchange(dt)
     else if(field)fieldFrame(dt)
     else if(film)movieFrame(dt)
     else if(overlay==='arcade')vaultFrame(dt)
