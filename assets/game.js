@@ -1038,8 +1038,24 @@ function cityImpact(hit){
 function footTraffic(world,walkers){
     let nearby=[]
     function tick(dt,p){
-        nearby=[]
+        nearby.length=0
         for(const a of walkers){
+            if(a.offer&&!a.fall&&!a.rejoin){
+                const o=a.offer,dx=p.x-a.x,dz=p.z-a.z,d2=dx*dx+dz*dz
+                if(d2>=65**2)continue
+                o.moving=d2>7.5**2&&o.stride
+                if(o.moving){
+                    const b=a.street[o.k],c=a.street[o.k+1]
+                    o.walk+=dt*.91
+                    const t=.5-.5*cos(o.walk)
+                    o.x=mix(b.x,c.x,t);o.z=mix(b.z,c.z,t)
+                    a.gait=(a.gait||0)+dt*a.speed
+                    a.yaw=atan2(c.x-b.x,c.z-b.z)+(sin(o.walk)<0?pi:0)
+                }else a.yaw=atan2(dx,dz)
+                a.x=o.x;a.z=o.z;a.height=.105;a.lean=0
+                nearby.push(a)
+                continue
+            }
             const path=a.street,last=path.length-1
             if(abs(path[0].x-p.x)>last*3.6+65||abs(path[0].z-p.z)>last*3.6+65){
                 a.fall=null;continue
@@ -1049,6 +1065,7 @@ function footTraffic(world,walkers){
             const f=arc<=last?arc:2*last-arc,i=min(last-1,floor(f)),b=path[i],c=path[i+1]
             a.x=mix(b.x,c.x,f-i);a.z=mix(b.z,c.z,f-i)
             a.yaw=atan2(c.x-b.x,c.z-b.z)+(arc>last?pi:0)
+            if(a.offer){a.x=a.offer.x;a.z=a.offer.z}
             a.height=.105;a.lean=0
             if(a.fall)fallTick(a,dt)
             else if(a.rejoin){
@@ -3211,6 +3228,7 @@ function uiMode(){
     show('hud',!open)
     show('cityMap',!open&&(mode==='street'||mode==='home'))
     show('places',mode==='street')
+    if(mode!=='street'||open)show('requestPins',false)
     show('freeBtn',!open&&!ride&&mode!=='mart')
     show('motor',driving)
     document.body.classList.toggle('driving',driving)
@@ -3219,7 +3237,7 @@ function uiMode(){
     $('cityMap').classList.toggle('indoors',mode==='home')
     $('radar').hidden=mode==='home'
     document.querySelector('.brand').innerHTML=icon(mode==='mart'?'trade':mode==='home'?'home':mode==='street'?'town':'train')
-    show('toolbar',!jobMode&&!overlay.startsWith('duty')&&!['checkout','pack','cinema','talk','field','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
+    show('toolbar',!jobMode&&!overlay.startsWith('req')&&!overlay.startsWith('duty')&&!['checkout','pack','cinema','talk','field','clue','story','chapter','ending','branch','press','retry','phone','passenger','cabMap','callNote','arcade','reels','studio','live','streamEnd','parts','breakLive','map','trade','career','dispatch','fareEnd','dealer','estate','leisure','side','repair'].includes(overlay))
     show('shade',open&&overlay!=='duty')
     show('duty',overlay==='duty')
     show('wallet',!open)
@@ -3295,6 +3313,7 @@ function refresh(){
     if(overlay)return
     if(mode==='rail')driveInfo()
     else footInfo()
+    if(mode==='street')requestPins()
     if(action!==lastAction){
         lastAction=action
         $('action').innerHTML='<kbd>E</kbd>'+action
@@ -3326,6 +3345,7 @@ function report(){
         '</div><h2 class="earned">Заработано '+rub(r.wage)+'</h2>'+(r.civic?row('Премия за три профессии','+3 000 ₽','earned'):'')+btn('city','В город','yellow')+btn('depot','Другой рейс')+btn('shop','Магазин  ·  '+rub(account.cash)))
 }
 function pause(){
+    if(overlay.startsWith('req'))return closeMenu()
     if(duty)return pauseShift()
     if(overlay==='dutyBrief')return closeMenu()
     if(overlay==='pack')return closeMenu()
@@ -3359,6 +3379,7 @@ function pause(){
     btn('resume','Продолжить','yellow')+btn('controls','Управление')+btn('shop','Магазин  ·  '+rub(account.cash))+(mode==='rail'?btn('parkTrain','Сохранить рейс и выйти в город')+btn('restart','Прервать рейс'):btn('map','Карта профессий')+btn('day','Начать следующее утро')))
 }
 function commands(code){
+    if((code.startsWith('req')||code==='cancelTask')&&requestCommand(code))return
     if(code.startsWith('duty-'))return shiftCommand(code.slice(5))
     if(martCommand(code))return
     if(storyCommand(code)||bankCommand(code)||phoneCommand(code))return
@@ -3625,7 +3646,7 @@ function setupCity(){
 function preload(){
     if(!courier)courier=courierModule($('courierApp').attachShadow({mode:'open'}),account,save)
     if(!truck)truck=truckModule($('truckApp').attachShadow({mode:'open'}),account,save)
-    if(!boulevard)boulevard=outside()
+    if(!boulevard){boulevard=outside();fillStreetOffers()}
 }
 function enterStreet(id='home',quick=false){
     clearResponder();unseat()
@@ -3651,6 +3672,7 @@ function enterStreet(id='home',quick=false){
 }
 function visit(a){
     if(!a)return
+    if(a.v&&streetOffers.includes(a))return requestMeet(a)
     if(a.id==='respond')return serviceGreeting()
     clearResponder()
     if(meet(a))return
@@ -3691,6 +3713,7 @@ function backCity(id){
 }
 function guideStreet(){
     nearby=spots.find(a=>!a.inactive&&(a.x-walker.x)**2+(a.z-walker.z)**2<5.05**2)
+    if(!nearby)nearby=nearbyContact()
     if(!nearby&&parkedCar&&dist(walker,parkedCar)<3.8)nearby={id:'ride',name:'Личный автомобиль',act:'Сесть за руль',place:models[account.motor].title}
     if(requestCar?.arrived&&dist(walker,requestCar)<7)nearby={id:'respond',name:requestCar.name,act:'Поговорить',place:'Экипаж на месте'}
     if(nearby===destination)destination=null
@@ -3700,7 +3723,7 @@ function guideStreet(){
     text('where',rankInfo()+'   /   День '+(account.days+1))
     text('time',timeText(360+minute))
     text('next',a?a.place:'Выбери работу на карте')
-    text('part',a?(nearby?a.name:'До входа  ·  '+round(dist(a,walker))+' м'):'10 профессий   /   G · Карта города')
+    text('part',a?(nearby?a.name:(a.v?'До встречи  ·  ':'До входа  ·  ')+round(dist(a,walker))+' м'):'10 профессий   /   G · Карта города')
     show('pin',false)
     callIndicator()
     // Only sort the few pins in range. The selected destination always comes first.
@@ -3945,21 +3968,6 @@ function present(){
         useWorld(s)
     }
 }
-const sideJobs=[
- {title:'Встреча в городе',fee:1550,desc:'Забери знакомого у метки и довези по адресу. За поездку без столкновений полагается 350 ₽.'},
- {title:'Обзорный маршрут',fee:2450,desc:'Проедь через три метки по порядку. Уложишься в 110 секунд и получишь ещё 650 ₽.'},
- {title:'Техпомощь',fee:2100,desc:'На каждом вызове новый адрес. Остановись у сломавшейся машины и подключи клеммы в отмеченном порядке.'}
-]
-function sideMenu(){
-    if(task?.plot)return pageMenu()
-    if(task?.service)return callBoard(task.service)
-    if(task?.id===4)return busMenu()
-    if(task?.id===3)return dispatchMenu()
-    const w=account.weekend
-    openMenu('side','<small>Городские задания · '+w.trips+' выполнено</small><h1>'+(task?sideJobs[task.id].title:'Побочные задания')+'</h1>'+
-    (task?'<p>'+sideJobs[task.id].desc+'</p>'+row('Следующая точка',driveTarget().name)+btn('resume','Продолжить','yellow')+btn('cancelTask','Отменить без оплаты'):
-        sideJobs.map((a,i)=>'<div class="sideRow"><strong>'+a.title+'</strong><b>'+rub(fee(i))+'</b><p>'+a.desc+'</p>'+btn('order'+i,'Начать','yellow')+'</div>').join(''))+btn('leisure','Назад'))
-}
 function fee(id){return round(sideJobs[id].fee*(account.motor===1&&id===1?1.3:account.motor===2&&id!==1?1.4:1))}
 function driveTarget(){
     if(!task)return destination
@@ -4027,27 +4035,6 @@ function markTask(){
         }
     }
 }
-function startTask(i){
-    if(task)return
-    if(!driving)seat(true)
-    task={id:i,stage:0,seconds:0,damage:0,steps:sideRoute(i)}
-    destination=null;markTask();closeMenu();notify(sideJobs[i].title+' · следуй за меткой')
-}
-function taskStep(){
-    const a=sideJobs[task.id]
-    if(task.stage<task.steps.length-1){
-        task.stage++;markTask()
-        notify((task.id?'Точка пройдена':'Пассажир в машине')+' · '+driveTarget().name);tone(663);return
-    }
-    const extra=task.id===0&&!task.damage?350:task.id===1&&task.seconds<=110?650:0
-    const total=fee(task.id)+extra
-    const gained=earnXP('side')
-    account.cash+=total;account.weekend.trips++;account.weekend.income+=total
-    task=null;markTask();save();tone(790)
-    openMenu('reward','<small>Задание выполнено'+(gained?' · +'+gained+' опыта':'')+'</small><h1>'+a.title+'</h1>'+
-        row('За работу',rub(total-extra))+(extra?row('Премия',rub(extra),'earned'):'')+row('На счету',rub(account.cash),'earned')+
-        btn('resume','Продолжить поездку','yellow')+btn('side','Другое задание'))
-}
 let wireOrder=[],wireStep=0
 function repair(reset=false){
     if(reset){
@@ -4089,7 +4076,6 @@ function leisureCommands(code){
     else if(code==='cancelTask'){setRoofLight(false);task=null;markTask();destination=null;closeMenu();notify('Задание отменено')}
     else if(code==='resetCar'){if(!task?.waiting)resetCar();closeMenu()}
     else if(code==='exitCar'){closeMenu();if(abs(auto.speed)<.65)leaveCar();else notify('Сначала останови машину')}
-    else if(/^order[012]$/.test(code)&&overlay==='side')startTask(n)
     else if(/^wire[1-6]$/.test(code)&&overlay==='repair'){
         if(n===wireStep+1){wireStep++;tone(451+wireStep*68)}
         else if(n>wireStep){wireStep=0;tone(138)}
@@ -4252,13 +4238,14 @@ function autoStep(dt){
     positionCar(blocked?0:ds)
     if(task){
         task.seconds+=dt
-        if(task.id===1&&dist(p,driveTarget())<7.64)taskStep()
+        if(task.gates&&!auto.detour&&dist(p,driveTarget())<7.64)taskStep()
     }
 }
 function autoAction(){
     if(abs(auto.speed)>=.65||task?.waiting)return
     const store=activeMart()
     if(store)return enterMart(store)
+    if(task?.request!=null&&auto.detour)return
     if(task){
         if(dist(walker,driveTarget())>8.3)return
         if(task.plot)plotAction()
@@ -4267,6 +4254,7 @@ function autoAction(){
         else if(task.id===3)cabStep()
         else if(task.id===2)repair(true)
         else if(task.id===0)taskStep()
+        else if(task.id===8&&!task.gates)puzzleStart()
     }else leaveCar()
 }
 function driveCamera(){
@@ -4287,12 +4275,16 @@ function driveCamera(){
 function carInfo(){
     carMeter()
     const p=walker,goal=auto.detour||driveTarget(),stopped=abs(auto.speed)<.65,store=activeMart()
-    text('where',task?.plot||task?.service?task.call+' · '+(task.stage+1)+' / '+task.steps.length:task?.id===4?'Автобус № '+task.line.num+' · '+(task.stage+1)+' / '+task.steps.length:task?.id===3?'Такси · '+task.name+' · '+(task.stage?'Высадка':'Подача'):task?sideJobs[task.id].title+'　·　'+(task.stage+1)+' / '+task.steps.length:'Свободная поездка')
+    text('where',task?.plot||task?.service?task.call+' · '+(task.stage+1)+' / '+task.steps.length:task?.id===4?'Автобус № '+task.line.num+' · '+(task.stage+1)+' / '+task.steps.length:task?.id===3?'Такси · '+task.name+' · '+(task.stage?'Высадка':'Подача'):task?sideJobs[task.request].title+'　·　'+(task.stage+1)+' / '+task.steps.length:'Свободная поездка')
     text('time',timeText(360+minute))
     text('carSpeed',round(abs(auto.speed)*3.6));text('gear',stopped?'P':auto.speed<0?'R':'D')
     text('next',goal?goal.name+' · '+round(dist(p,goal))+' м':motorSpec().title+'　·　'+km(account.weekend.meters))
     const d=goal?dist(p,goal):Infinity
     let subtitle=task?task.id===1?'До премии · '+max(0,ceil(110-task.seconds))+' с':d<=8.3?'Остановись у метки':'Остановись в отмеченной зоне':goal?d<17?'Ты на месте · припаркуйся':'Следуй по линии на карте':'Задания в телефоне · L'
+    if(task?.request!=null){
+        const left=task.limit?' · Премия '+max(0,ceil(task.limit-task.seconds))+' с':''
+        subtitle=(task.gates?'Проедь через метку':(d<8.3&&stopped?'E · ':'')+goal.act)+left
+    }else if(!task&&goal?.v)subtitle=d<12?'Остановись и выйди из машины · E':'К прохожему · '+goal.person
     if(task?.id===3&&d>8.3)subtitle=task.stage?'До премии · '+max(0,ceil(task.limit-task.seconds))+' с  /  '+rub(task.fee):'Забери пассажира у тротуара'
     if(task?.id===4)subtitle=task.waiting?task.message+' · '+ceil(task.waiting)+' с':d<=8.3?'Остановись и открой двери':'В салоне · '+task.people+' чел.'
     if(task?.service)subtitle=d<8.3?(stopped?'Нажми E · '+goal.act:'Остановись у метки'):'Вызов · '+task.call+' · '+rub(task.fee)
@@ -4355,7 +4347,7 @@ function paintRadarPatch(ctx,x,z,w,h,scale){
 }
 function radar(c,big=false,cab=false){
     const ctx=c.getContext('2d'),w=c.width,h=c.height
-    const p=mode==='home'?spot('home'):walker,goal=cab||task?.plot==='escape'?null:big&&!task?spot(mapPick):auto.detour||driveTarget()
+    const p=mode==='home'?spot('home'):walker,goal=cab||task?.plot==='escape'?null:big&&!task?spot(mapPick)||streetOffers.find(o=>o.id===mapPick):auto.detour||driveTarget()
     const size=big?1240:driving?242:195,scale=w/size
     const x=big?-174:clip(p.x,-633+size*.37,284-size*.37),z=big?-71:clip(p.z,-668+size*.37,527-size*.37)
     if(!big)paintRadarPatch(ctx,x,z,w,h,scale)
@@ -4398,10 +4390,13 @@ function radar(c,big=false,cab=false){
         ctx.fillStyle='#132838';ctx.font='bold 21px Arial';ctx.textAlign='center';ctx.textBaseline='middle'
         ctx.fillText(String(i+1),a.x,a.z+1)
     }
+    if(!cab)requestsOnMap(ctx,big)
     if(chase)circle(chase,big?13:5,'#ff4968')
     if(requestCar)circle(requestCar,big?12:5,requestCar.kind==='fire'?'#ff785e':requestCar.kind==='cab'?'#ffd35b':'#60beff')
     if(!driving&&parkedCar)circle(parkedCar,big?6:3,'white')
-    if(goal&&!active.includes(goal)){
+    if(goal?.v&&!task){
+        ctx.beginPath();ctx.arc(goal.x,goal.z,big?19:10,0,tau);ctx.strokeStyle='#fff';ctx.lineWidth=big?3:2;ctx.stroke()
+    }else if(goal&&!active.includes(goal)){
         circle(goal,big?11:6,goal.color||'#ffc76a')
         circle(goal,big?4:2.4,'#102936')
     }
@@ -4417,15 +4412,17 @@ function mapToggle(){
     mapMenu()
 }
 function mapMenu(){
-    if(!spot(mapPick)||spot(mapPick).inactive)mapPick='home'
-    const a=spot(mapPick),cat=category(a)
+    if(!task&&!requests.pending&&!boulevard)preload()
+    const contact=!task&&!requests.pending&&streetOffers.find(o=>o.id===mapPick)
+    if(!contact&&(!spot(mapPick)||spot(mapPick).inactive))mapPick='home'
+    const a=contact||spot(mapPick),cat=category(a)
     const tabs=mapGroups.map((title,i)=>btn('category'+i,title,cat===i?'chosen':'')).join('')
     const marks=spots.filter(q=>!q.inactive&&category(q)===cat).map((q,i)=>btn('select-'+q.id,'<em>'+(i+1)+'</em>'+q.name+((q===footMission()||canWork(q.id))?'':'<span class="rankLock">Ур. '+rankNeeds[q.id]+'</span>'),q===a?'location selected':'location')
       .replace('<button ','<button style="--pin:'+q.color+'" ')).join('')
     const work=Object.hasOwn(account.shifts,a.id)
     const stat=a===footMission()?'Сюжет · '+currentLine():a.estate!=null&&account.estate[a.estate]?'В собственности':a.index!=null&&deeds[holdings[a.index].key]?'В собственности':(a!==footMission()&&!canWork(a.id))?'Откроется на уровне '+rankNeeds[a.id]:a.id==='taxi'?'Поездки · '+cabLog.trips+'　Рейтинг · '+taxiRank()+' ★':work?'Смены · '+account.shifts[a.id]+'　Доход · '+rub(account.income[a.id]):a.pay
     const stamps=spots.slice(0,3).map(q=>'<i style="--pin:'+q.color+'" class="'+(account.stamps.includes(q.id)?'complete':'')+'" title="'+q.name+'">'+icon(q.icon)+'</i>').join('')
-    const buttons=task?btn('side','Мой заказ','yellow')+btn('mapBack','Вернуться'):(a!==footMission()&&!canWork(a.id))?btn('career','Как открыть работу','yellow'):driving?btn('navigate-'+a.id,'Маршрут на машине','yellow')+btn('mapBack','Назад'):
+    const buttons=contact?btn('reqPath'+a.v.id,'К прохожему','yellow')+btn('side','Все просьбы'):task?btn('side','Мой заказ','yellow')+btn('mapBack','Вернуться'):(a!==footMission()&&!canWork(a.id))?btn('career','Как открыть работу','yellow'):driving?btn('navigate-'+a.id,'Маршрут на машине','yellow')+btn('mapBack','Назад'):
         a.drive?btn('walk-'+a.id,'Идти пешком')+btn('drive-'+a.id,'За руль','yellow'):a.id==='south'?btn('walk-south','Идти пешком')+btn('ringDrive','За руль','yellow'):a.id==='home'&&mode==='home'?btn('mapBack','Вернуться')+btn('openStore','Магазин','yellow'):btn('walk-'+a.id,'Идти пешком')+btn('go-'+a.id,'Ко входу '+icon('arrow'),'yellow')
     openMenu('map','<div class="cityHead"><div>'+icon('map')+'Карта города</div>'+btn('career',rankInfo(),'rankBadge')+'<b>'+rub(account.cash)+'</b>'+btn('mapBack',icon('close'),'closeMap')+'</div>'+
     '<div class="overview"><div id="atlas"><canvas id="bigMap" width="790" height="790"></canvas><span class="north">↑ С</span><div class="atlasTitle" style="--pin:'+a.color+'">'+(task?icon('flag')+driveTarget().name:icon(a.icon)+a.place)+' · '+round(dist(mode==='home'?spot('home'):walker,task?driveTarget():a))+' м</div></div>'+
@@ -4438,6 +4435,8 @@ function mapMenu(){
     canvas.onclick=e=>{
         const b=canvas.getBoundingClientRect(),p={x:(e.clientX-b.left)/b.width*1240-794,z:(e.clientY-b.top)/b.height*1240-691}
         const hit=spots.filter(q=>!q.inactive&&dist(p,q)<30).sort((a,b)=>dist(p,a)-dist(p,b))[0]
+        const contact=!task&&!requests.pending&&streetOffers.find(o=>dist(o,p)<21&&(!hit||dist(o,p)<dist(hit,p)))
+        if(contact){mapPick=contact.id;mapMenu();return}
         if(hit){mapPick=hit.id;mapMenu()}
     }
     const selected=$('destList').querySelector('.selected')
@@ -6553,10 +6552,10 @@ function newOrders(){
     }
     return result
 }
-function sideRoute(id){
+function sideRoute(id,actions){
     const choices=stops(),picked=[]
     let origin=walker
-    const n=[2,3,1][id]
+    const n=actions?actions.length:[2,3,1][id]
     for(let i=0;i<n;i++){
         let eligible=choices.filter(v=>!account.sideRecent.includes(v.id)&&!picked.includes(v)&&dist(v,origin)>(id===2?157:108))
         if(!eligible.length)eligible=choices.filter(v=>!picked.includes(v)&&dist(v,origin)>105)
@@ -6565,7 +6564,7 @@ function sideRoute(id){
     }
     account.sideRecent=[...picked.map(v=>v.id),...account.sideRecent].slice(0,7)
     save()
-    return picked.map((v,k)=>[v.x,v.z,v.name,id===2?'Помочь водителю':id===1?'':k?'Высадить пассажира':'Посадить пассажира'])
+    return picked.map((v,k)=>[v.x,v.z,v.name,actions?actions[k]:id===2?'Помочь водителю':id===1?'':k?'Высадить пассажира':'Посадить пассажира'])
 }
 
 const busSpec={title:'Городской автобус',d:4.65,w:1.248,cap:69,turn:4.23,acc:3.36,color:0x00a4a1}
@@ -7477,7 +7476,8 @@ function nearbyWalker(parent,v){
         a.b[0].position.copy(a.j[0])
         a.resetFall=false
     }
-    perform(a,(((v.travel||0)+(v.gait||0))*4.67+v.id)/6.4,'idle',false,0,v.fall?0:1)
+    if(v.offer&&!v.fall&&!v.rejoin&&!v.offer.moving)perform(a,elapsed+(v.id%8),!task&&!requests.pending&&dist(walker,v)<12?'wave':'idle',false,.02,0,0,.2)
+    else perform(a,(((v.travel||0)+(v.gait||0))*4.67+v.id)/6.4,'idle',false,0,v.fall?0:1)
     if(v.fall)poseFall(a,v)
     a.o.updateMatrixWorld(true)
     return true
@@ -7878,10 +7878,10 @@ function pageMenu(){
     const chapter=titles.map((title,j)=>'<div class="episode '+(j<i||end?'done':j===i?'current':'')+'"><i>0'+(j+1)+'</i><b>'+title+'</b><span>'+(j<i||end?'✓':j===i?min(n-j*5+1,j===4?7:5)+' / '+(j===4?7:5):'Позже')+'</span></div>').join('')
     const play=task?'Продолжить поездку':end?'Смотреть сцены':!n&&!novel.seen.length?'Начать историю':n>=25?'Продолжить':tip[2]===nearby?.id?'Начать задание':'К месту задания'
     const note=end?finalStory():n===0?'Кто-то продал дома целого квартала. На договоре стоит подпись твоей сестры. До сноса осталось пять ночей.':tip[1]
-    openMenu('story','<small>Город смен　 /　 Сюжет</small><h1>Пятый оттиск</h1><div class="episodes">'+chapter+'</div><div class="message"><b>'+tip[0]+'</b><p>'+note+'</p></div>'+
+    openMenu('story','<small>Город смен　 /　 Сюжет</small><h1>Пятый оттиск</h1>'+completionBars()+'<div class="episodes">'+chapter+'</div><div class="storyActions"><div class="message"><b>'+tip[0]+'</b><p>'+note+'</p></div>'+
         (end?btn('reelList',play,'yellow')+btn('againPrint','Пройти заново'):btn('plotGo',play,'yellow'))+
         '<div class="pair">'+(!task&&tip[2]?btn('plotTrack','Поставить метку'):'')+btn('resume','Закрыть')+'</div>'+
-        (storyActive||task?btn('plotLeave','Поставить сюжет на паузу','plotPause'):''))
+        (storyActive||task?btn('plotLeave','Поставить сюжет на паузу','plotPause'):'')+'</div>')
 }
 function finalStory(){
     return (novel.flags[23]?'Пять красок. Весь двор получил по экземпляру гравюры.':'Подлинник в архиве. Снос отменён решением суда.')+' '+(novel.flags[18]?'Имена соседей остались между вами.':'После эфира соседи сами пришли за своими подписями.')+' '+(novel.flags[13]?'Глеб отдал тебе отцовский фотоаппарат.':'Глеб согласился давать показания.')
@@ -7903,7 +7903,7 @@ function storyWrap(){
     novel.phase=chapter===4?27:(chapter+1)*5
     novel.tracking=storyActive=false
     destination=null;save();tone(634);storyBadge()
-    openMenu('chapter','<small>Глава 0'+(chapter+1)+'　 /　 Завершено</small><h1>'+titles[chapter]+'</h1><p>'+note+'</p><div class="tour">'+row('Награда',fresh?'+'+rub(chapterPay[chapter]):'Уже получена','earned')+row('Баланс',rub(account.cash))+'</div>'+btn(chapter===4?'reelList':'plotGo',chapter===4?'Смотреть сцены':'Начать главу '+(chapter+2),'yellow')+btn('resume','В город'))
+    openMenu('chapter','<small>Глава 0'+(chapter+1)+'　 /　 Завершено</small><h1>'+titles[chapter]+'</h1>'+completionBars()+'<p>'+note+'</p><div class="tour">'+row('Награда',fresh?'+'+rub(chapterPay[chapter]):'Уже получена','earned')+row('Баланс',rub(account.cash))+'</div>'+btn(chapter===4?'reelList':'plotGo',chapter===4?'Смотреть сцены':'Начать главу '+(chapter+2),'yellow')+btn('resume','В город'))
 }
 function nextBeat(){
     const n=novel.phase
@@ -8883,7 +8883,7 @@ function phoneHome(){
     const app=(code,key,name,bg)=>'<button data-cmd="'+code+'"><i style="--bg:'+bg+'">'+icon(key)+'</i><span>'+name+'</span></button>'
     const top='<div class="phoneBar"><b>'+timeText(360+minute)+'</b><i></i><b>▮▮▮　5G</b></div><div class="phTop"><div><small>День '+(account.days+1)+' · Ур. '+rank()+'</small><h2>'+rub(account.cash)+'</h2></div>'+btn('resume',icon('close'))+'</div>'
     const call=app('callCab','taxi','Вызвать такси','#ffbe38')+app('callPatrol','police','Полиция','#6db6ff')+app('callRescue','fire','Пожарные','#ff876d')
-    let all=app('inventory','bag','Инвентарь','#83dbbd')+app('story','novel','Сюжет','#ffbf58')+app('map','map','Карта','#82d9af')+app('side','flag',task?'Задание':'Подработки','#dcaff5')+app('market','trade','Бизнес','#72e9d8')
+    let all=app('inventory','bag','Инвентарь','#83dbbd')+app('story','novel','Сюжет','#ffbf58')+app('map','map','Карта','#82d9af')+app('side','flag',task||requests.pending?'Задание':'Просьбы','#dcaff5')+app('market','trade','Бизнес','#72e9d8')
     if(!driving){
         all+=app('driveCar','car','За руль','#a3c4ff')+app('salon','key','Автосалон','#ffd4a2')+app('realty','home','Риелтор','#ffc2d6')+app('ringDrive','flag','Юг · кольцо','#9ed8bb')+
         app('taxi','taxi','Таксист','#efdc82')+app('busWork','bus','Автобус','#83e1df')+app('stationPolice','police','Патруль','#a6bafa')+app('stationFire','fire','Пожарный','#ffb18e')
@@ -8898,7 +8898,7 @@ function phoneHome(){
     }
     const message=requestCar?'<button class="phNote" data-cmd="cancelCall">'+icon('dial')+'<span><b>'+requestCar.name+' · '+(requestCar.arrived?'на месте':'в пути')+'</b>Отменить вызов</span></button>':
     '<button class="phNote" data-cmd="story">'+icon('user')+'<span><b>'+lessons[novel.phase][0]+'  ·  Сюжет</b>'+lessons[novel.phase][1]+'</span></button>'
-    openMenu('phone',top+message+'<small>Вызвать к себе</small><div class="apps calls">'+call+'</div><small>Приложения</small><div class="apps">'+all+'</div><div class="phBottom"><span>'+km(account.weekend.meters)+' за рулём</span><span>'+account.weekend.trips+' заданий</span></div>'+btn('resume',driving?'Продолжить поездку':'Закрыть телефон','phExit'))
+    openMenu('phone',top+'<button class="phoneProgress" data-cmd="reqBook"><b>Игра '+percentGame(progressStats().total)+'</b><span>Сюжет '+percentGame(progressStats().story)+'　·　Просьбы '+requests.done.length+'/30</span><strong>›</strong></button>'+message+'<small>Вызвать к себе</small><div class="apps calls">'+call+'</div><small>Приложения</small><div class="apps">'+all+'</div><div class="phBottom"><span>'+km(account.weekend.meters)+' за рулём</span><span>'+account.weekend.trips+' заданий</span></div>'+btn('resume',driving?'Продолжить поездку':'Закрыть телефон','phExit'))
 }
 function availableCall(){
     if(!driving&&!task)return true
@@ -10076,6 +10076,348 @@ function shiftFrame(dt){
     text('workTag',arrow+st.tag)
     tag.hidden=st.ready
     d.redraw=dirty=false
+}
+
+// Stable keys, independent of the order in which the requests appear.
+const sideJobs=[
+ ['friend','Встреча в городе',1550,'Мой друг впервые в городе. Забери его у первой метки и довези до второй. За поездку без столкновений добавлю 350 ₽.','Посадить пассажира|Высадить пассажира'],
+ ['tour','Обзорный маршрут',2450,'Проверишь маршрут экскурсии? Проедь через три метки по порядку. За 110 секунд дам сверху 650 ₽.','Проехать|Проехать|Проехать'],
+ ['help','Техпомощь',2100,'У знакомого встал автомобиль. Доберись до него и проверь шесть контактов по порядку.','Помочь водителю'],
+ ['print','Рассыпанные литеры',2200,'Из типографии пропали буквы. Забери коробку и собери из литер название нашего города.','Взять литеры|Собрать вывеску','word','ГОРОД'],
+ ['lens','Кадр на обложку',2400,'Для обложки альбома нужен снимок улицы. Выставь резкость и поймай момент в зелёной зоне.','Настроить объектив','timing','Затвор'],
+ ['vase','Тонкий фарфор',2600,'Везём фарфор на выставку. Собери груз из двух мастерских и сдай куратору. За целую посуду доплачу 800 ₽.','Забрать вазы|Забрать блюдца|Сдать коллекцию','care'],
+ ['chimes','Часы на площади',2150,'Часы показывают неправильное время. Найди циферблат и верни стрелки на отметку из журнала.','Установить время','dial','мин','60','5'],
+ ['orchard','Дары сада',2550,'Ящики с яблоками нужно развезти на ярмарку. Загрузи партию, а потом набери заказанный вес без перевеса.','Взять яблоки|Взвесить ящики','weight','кг'],
+ ['puppy','Чужой ошейник',2100,'Помоги вернуть пса хозяину. Забери бирку в клинике и найди ту же надпись среди объявлений.','Посмотреть бирку|Найти объявление','memory','ЛУЧ|ЛУНА|ЛЕС|ЛЕТО|ЛАЙМ'],
+ ['neon','Погасшая афиша',2350,'На афише погасли лампочки. Включи их все. Каждая кнопка меняет также соседние лампы.','Включить вывеску','lights','АФИША'],
+ ['parcel','Вчерашняя почта',2850,'Три отделения перепутали почтовые мешки. Собери их и расставь по возрастанию индексов.','Забрать первый мешок|Забрать второй мешок|Разобрать почту','sort','Индекс','10000'],
+ ['lantern','Фонарики у реки',2550,'Для праздника нужны бумажные фонарики. Доставь каркасы и поймай порыв ветра, чтобы поднять связку.','Взять каркасы|Запустить фонарики','timing','Ветер'],
+ ['troupe','До третьего звонка',2950,'Труппа опаздывает на спектакль. Подбери двух артистов и доставь к сцене. За 95 секунд добавлю 850 ₽.','Забрать актёра|Забрать актрису|Высадить у сцены','rush','95'],
+ ['flowers','Редкие орхидеи',2700,'Орхидеям нужен особый микроклимат. Забери их в теплице и настрой влажность перед передачей.','Взять цветы|Настроить увлажнитель','dial','%','100','5'],
+ ['mural','Цвета квартала',2050,'После дождя краска со стены сошла. Запомни эскиз и восстанови цветные полосы в нужном порядке.','Восстановить рисунок','memory','Алый|Синий|Лайм|Снег|Охра'],
+ ['shelter','Тепло для приюта',2950,'Отвези пледы и корм в приют. Там раздели корм по весу для маленьких питомцев.','Взять пледы|Взять корм|Разложить корм','weight','г'],
+ ['guide','Путь марафона',3400,'Разметь длинную трассу для бегунов. Пересеки пять контрольных точек. За 155 секунд доплачу 900 ₽.','Старт|Пункт воды|Поворот|Площадь|Финиш','gates','155'],
+ ['signal','Эфир со двора',2300,'С небольшого двора идёт прямая трансляция. Найди нужную частоту для переносного приёмника.','Поймать сигнал','dial','МГц','120','2'],
+ ['library','Читальный зал',2650,'В библиотеку привезли несколько томов старой энциклопедии. Забери их и расставь по номерам томов.','Получить книги|Заполнить полку','sort','Том','17'],
+ ['cakes','Вишенка на торте',2500,'Нужен водитель для свадебного торта. Доставь оба яруса. За дорогу без столкновений добавлю 800 ₽.','Забрать торт|Передать торт','care'],
+ ['nursery','Табличка для оранжереи',2600,'Забери рассаду и восстанови табличку с названием цветка. Садовник оставил тебе буквы.','Взять рассаду|Собрать название','word','ФИАЛКА'],
+ ['clock','Дорога к поезду',2750,'Забери чемодан и довези пассажира до перрона. Если успеешь за 85 секунд, получишь ещё 850 ₽.','Загрузить багаж|Забрать пассажира|Высадить пассажира','rush','85'],
+ ['wheel','Колесо обозрения',2600,'На колесе не горят огни кабин. Включи все секции, учитывая, что переключатели связаны с соседними.','Запустить подсветку','lights','КАБИНЫ'],
+ ['kites','Выше крыш',2700,'Нужно доставить воздушного змея на фестиваль. Отпусти катушку, когда натяжение будет в зелёной зоне.','Взять змея|Выпустить леску','timing','Натяжение'],
+ ['theatre','Реквизит со склада',2450,'На складе перепутали маски для спектакля. Запомни условные знаки и повтори их при выдаче.','Проверить реквизит','memory','◆|✦|●|▲|■'],
+ ['route','Контрольный заезд',3250,'Проверим объезд перед ремонтом. Проедь через четыре метки за 120 секунд для премии в 900 ₽.','Въезд|Первый пост|Второй пост|Выезд','gates','120'],
+ ['bridge','Свет на мосту',3100,'Привези проектор и прояви весь световой узор на мосту. Каждый включатель влияет на соседние секции.','Получить проектор|Зажечь огни','lights','ПРОЛЁТЫ'],
+ ['sculpture','Гипсовый бюст',2650,'У скульптора кончился гипс. Забери мешки и отмерь материал для одной отливки точно по весу.','Забрать гипс|Отмерить смесь','weight','г'],
+ ['film','Старые негативы',3050,'Собери у двух семей плёнки для выставки. Расставь найденные кадры от раннего к позднему.','Взять плёнку|Взять негативы|Собрать хронику','sort','Год','1985'],
+ ['postcard','Письмо из детства',3200,'Найди обе половинки старой открытки. Из сохранившихся букв составь последнее слово письма.','Найти первый фрагмент|Найти второй фрагмент|Восстановить слово','word','МАЯК']
+].map(([key,title,fee,desc,steps,kind,arg,maxValue,step])=>({key,title,fee,desc,actions:steps.split('|'),kind,arg,maxValue:+maxValue,step:+step}))
+account.requests??={done:[],recent:[],pending:null}
+const requests=account.requests
+requests.done=[...new Set(requests.done.filter(k=>sideJobs.some(j=>j.key===k)))]
+function progressStats(){
+    // Five equal chapters, including the seven steps in the finale. Replay cannot erase a clear.
+    const n=novel.phase,story=max(20*novel.paid,n<=20?4*n:80+(n-20)*20/7)
+    const side=100*requests.done.length/sideJobs.length
+    const pct=x=>round(x*10)/10
+    return {story:pct(story),side:pct(side),total:pct((story+side)/2),chapters:max(novel.paid,min(4,floor(n/5)))}
+}
+const percentGame=v=>String(v).replace('.',',')+'%'
+function completionBars(){
+    const a=progressStats()
+    const bar=(label,value,number,color)=>'<div class="reqMeter" style="--mc:'+color+'"><div><b>'+label+'</b><span>'+number+'</span><strong>'+percentGame(value)+'</strong></div><i><em style="width:'+value+'%"></em></i></div>'
+    return '<div class="reqMeters">'+bar('Вся игра',a.total,'','#ffbf48')+bar('Сюжет',a.story,a.chapters+' / 5 глав','#83ccff')+bar('Просьбы',a.side,requests.done.length+' / '+sideJobs.length,'#73e8bb')+'</div>'
+}
+function progressBook(){
+    const rows=sideJobs.map((a,i)=>{
+        const done=requests.done.includes(a.key)
+        return '<div class="reqItem '+(done?'reqDone':'')+'"><i>'+(done?'✓':fmt(i+1))+'</i><span>'+a.title+'</span></div>'
+    }).join('')
+    openMenu('reqBook','<div class="reqHead"><small>Дневник игрока</small>'+btn('resume',icon('close'))+'</div><h2>Прохождение</h2>'+completionBars()+
+      '<p>Пять глав дают половину общего прогресса. Вторая половина — 30 разных просьб прохожих. Повторы не добавляют проценты.</p><div class="pair">'+(!task||task.plot?btn('story','Сюжет'):'')+btn('side',task?'Моё задание':'Просьбы','yellow')+'</div><div class="reqList">'+rows+'</div>')
+}
+const streetOffers=[]
+const streetNames=[
+ ['Кирилл','Ренат','Лев','Сева','Денис','Антон','Влад','Тимур','Марк','Игорь','Ваня','Дима','Ян','Гриша','Стас'],
+ ['Саша','Женя','Валя','Вера','Вика','Ира','Алёна','Лера','Рита','Анна','Мира','Катя','Оля','Юля','Таня']
+]
+const reqShuffle=xs=>{
+    for(let i=xs.length-1;i>0;i--){const j=floor(Math.random()*(i+1));[xs[i],xs[j]]=[xs[j],xs[i]]}
+    return xs
+}
+function fillStreetOffers(){
+    const walkers=boulevard.userData.pedestrians.walkers
+    const completed=requests.done.length===sideJobs.length
+    const pool=reqShuffle(sideJobs.map((a,i)=>i).filter(i=>(completed||!requests.done.includes(sideJobs[i].key))&&
+        !streetOffers.some(o=>o.job===i)&&requests.pending?.request!==i))
+    if(completed)pool.sort((a,b)=>+requests.recent.includes(b)-requests.recent.includes(a))
+    const player=mode==='home'?spot('home'):walker
+    const options=[]
+    if(!pool.length||streetOffers.length>=8)return
+    for(const v of walkers){
+        if(v.offer||v.fall||v.rejoin||v.id===requests.lastWalker)continue
+        const k=1+floor(Math.random()*(v.street.length-2)),pt=v.street[k]
+        if(blockedCity(pt.x,pt.z,.7)||boulevard.userData.impacts.onFoot(pt.x,pt.z,.66)||
+           spots.some(a=>dist(a,pt)<12)||roadBarrier(pt.x,pt.z,.35))continue
+        const lane=metro.project(pt)
+        if(lane.d<lane.seg.rd.width+.44||lane.d>lane.seg.rd.width+6)continue
+        const distance=dist(player,pt)
+        if(streetOffers.length&&mode==='street'&&(distance<64||dist(v,player)<65))continue
+        options.push({v,k,pt,distance})
+    }
+    options.sort((a,b)=>a.distance-b.distance)
+    const near=options.splice(0,5)
+    for(const {v,k,pt} of [...reqShuffle(near).slice(0,1),...reqShuffle(options),...near]){
+        if(!pool.length||streetOffers.length>=8)break
+        if(v.offer||streetOffers.some(o=>dist(o,pt)<65))continue
+        const job=pool.pop(),a=sideJobs[job]
+        const names=streetNames[+[2,3,4,6,8].includes(v.type)]
+        const person=reqShuffle(names.slice()).find(name=>streetOffers.every(o=>o.person!==name))
+        const b=v.street[k+1],safe=dist(pt,b)<4.4&&[.25,.5,.75,1].every(t=>{
+            const x=mix(pt.x,b.x,t),z=mix(pt.z,b.z,t)
+            return !blockedCity(x,z,.49)&&!boulevard.userData.impacts.onFoot(x,z,.4)
+        })
+        const pin=document.createElement('button')
+        pin.className='reqPin';pin.hidden=true
+        pin.innerHTML='<i>!</i><span></span>'
+        pin.setAttribute('aria-label',person+' · '+a.title)
+        const o={id:'ask'+v.id,v,k,job,pin,x:pt.x,z:pt.z,person,place:a.title,name:person,act:'Поговорить · '+person,color:'#73efbb',
+            icon:'flag',info:a.desc,pay:'Просьба · '+rub(fee(job)),stride:safe?1:0,walk:0}
+        pin.onclick=()=>{if(!overlay&&!task)requestMeet(o)}
+        $('requestPins').append(pin)
+        v.offer=o;v.x=o.x;v.z=o.z
+        streetOffers.push(o)
+    }
+}
+function releaseOffer(o){
+    const v=o.v,last=v.street.length-1
+    // Rejoin the same footpath where the conversation ended.
+    const arc=((o.k+o.stride*(.5-.5*cos(o.walk))-v.id*.64*last)%(last*2)+2*last)%(last*2)
+    v.travel=arc/.31
+    v.offer=null;requests.lastWalker=v.id
+    o.pin.remove();streetOffers.splice(streetOffers.indexOf(o),1)
+    if(destination===o)destination=null
+}
+function contactNear(o){
+    return mode==='street'&&!driving&&!task&&!requests.pending&&!o.v.fall&&!o.v.rejoin&&streetOffers.includes(o)&&dist(walker,o)<3.75
+}
+function nearbyContact(){
+    if(task||driving||requests.pending)return null
+    return streetOffers.find(contactNear)
+}
+function requestPins(){
+    const display=mode==='street'&&!task&&!requests.pending
+    show('requestPins',display)
+    if(!display)return
+    for(const o of streetOffers){
+        const marked=o===destination,n=o.pin
+        const d=dist(o,walker)
+        if(o.v.fall||o.v.rejoin||d>60&&!marked){n.hidden=true;continue}
+        target.set(o.x,2.44,o.z).project(eye)
+        const off=target.z>1||abs(target.x)>.92||abs(target.y)>.84
+        if(off&&!marked&&d>3.75){n.hidden=true;continue}
+        const x=off?(cos(walker.yaw)*(o.x-walker.x)+sin(walker.yaw)*(o.z-walker.z)<0?85:innerWidth-85):clip((1+target.x)*innerWidth/2,80,innerWidth-80)
+        const y=off?innerHeight*.47:clip((1-target.y)*innerHeight/2,innerHeight*.27,innerHeight*.67)
+        n.hidden=false
+        n.style.transform='translate3d('+round(x)+'px,'+round(y)+'px,0) translate(-50%,-100%)'
+        const caption=(off?(x<innerWidth*.5?'← ':'→ '):'')+(d<13||marked?o.person+' · ':'')+round(d)+' м'
+        if(n.lastChild.textContent!==caption)n.lastChild.textContent=caption
+    }
+}
+function requestsOnMap(ctx,big){
+    if(task||requests.pending)return
+    for(const o of streetOffers){
+        if(o.v.fall||o.v.rejoin)continue
+        const r=big?14:7
+        ctx.fillStyle='#78efc2';ctx.strokeStyle='#073441';ctx.lineWidth=big?3:1.55
+        ctx.beginPath();ctx.arc(o.x,o.z,r,0,tau);ctx.fill();ctx.stroke()
+        ctx.fillStyle='#062d3e';ctx.font='900 '+(big?22:12)+'px Arial';ctx.textAlign='center';ctx.textBaseline='middle'
+        ctx.fillText('!',o.x,o.z+.7)
+    }
+}
+function sideMenu(){
+    if(task?.plot)return pageMenu()
+    if(task?.service)return callBoard(task.service)
+    if(task?.id===4)return busMenu()
+    if(task?.id===3)return dispatchMenu()
+    const active=task||requests.pending
+    if(active){
+        const a=sideJobs[active.request]
+        openMenu('side','<small>Просьба · '+active.contact+'　/　'+(active.stage+1)+' из '+active.steps.length+'</small><h2>'+a.title+'</h2><p>'+a.desc+'</p>'+
+        row('Адрес',active.steps[active.stage][2])+row('Награда',rub(active.pay),'earned')+
+        btn(task?'resume':'reqContinue',task?'Продолжить':'Продолжить на машине','yellow')+btn('reqCancel','Отменить без оплаты')+btn('resume','Закрыть'))
+        return
+    }
+    preload()
+    if(!streetOffers.length)fillStreetOffers()
+    const p=mode==='home'?spot('home'):walker
+    const list=streetOffers.slice().sort((a,b)=>dist(p,a)-dist(p,b)).map(o=>{
+        const a=sideJobs[o.job]
+        return btn('reqPath'+o.v.id,'<i>!</i><span>'+o.person+' · '+round(dist(p,o))+' м<b>'+a.title+'</b></span><strong>'+rub(fee(o.job))+'　›</strong>','reqRoute')
+    }).join('')
+    openMenu('side','<div class="reqHead"><small>Просьбы прохожих</small>'+btn('resume',icon('close'))+'</div>'+
+        '<h2>Кому помочь?</h2><p>Выбери маршрут. Подойди пешком к человеку со знаком «!» и нажми E, чтобы поговорить.</p>'+
+        '<div class="reqRows">'+list+'</div>'+btn('reqBook','Прогресс　·　'+requests.done.length+' из 30','reqProgress'))
+}
+function requestPath(o){
+    if(!o||task||requests.pending||!streetOffers.includes(o))return
+    if(o.v.fall||o.v.rejoin){notify('Человек ещё не готов к разговору');return}
+    if(mode==='home')enterStreet('home')
+    destination=o
+    if(!driving)walker.yaw=atan2(o.x-walker.x,walker.z-o.z)
+    closeMenu();mapDue=-1;tone(445)
+    notify('Метка «!» · '+o.person+(driving?' · Выйди из машины для разговора':' · Подойди и нажми E'))
+    until=performance.now()+1650
+}
+function requestMeet(o){
+    if(!contactNear(o))return requestPath(o)
+    show('toast',false)
+    const a=sideJobs[o.job]
+    openMenu('reqTalk','<div class="reqHead"><small>Разговор　/　'+o.person+'</small>'+btn('resume',icon('close'))+'</div><h2>'+a.title+'</h2>'+
+        '<blockquote>«'+a.desc+'»</blockquote>'+row('Этапы',a.actions.length)+row('Оплата',rub(fee(o.job)),'earned')+
+        '<p>Поедешь на своей машине. '+(requests.done.includes(a.key)?'Повторная просьба не меняет процент прохождения.':'За выполнение получишь опыт и прогресс.')+'</p>'+
+        '<div class="pair">'+btn('resume','Не сейчас')+btn('reqTake'+o.v.id,'Помочь','yellow')+'</div>')
+}
+function startTask(o){
+    if(overlay!=='reqTalk'||!o||!contactNear(o))return
+    const i=o.job,a=sideJobs[i]
+    releaseOffer(o)
+    seat(true);destination=null
+    const steps=sideRoute(i,a.actions)
+    const limit=i===1?110:a.kind==='gates'||a.kind==='rush'?+a.arg:0
+    task=requests.pending={id:i<3?i:8,request:i,contact:o.person,pay:fee(i),stage:0,damage:0,seconds:0,steps,limit,gates:i===1||a.kind==='gates'}
+    markTask();save();closeMenu();notify(a.title+' · '+driveTarget().name)
+}
+function requestBonus(t){
+    const a=sideJobs[t.request]
+    return t.request===0&&!t.damage?350:t.request===1&&t.seconds<=110?650:
+        a.kind==='care'&&!t.damage?800:a.kind==='rush'&&t.seconds<=t.limit?850:a.kind==='gates'&&t.seconds<=t.limit?900:0
+}
+function requestCancel(){
+    if(!requests.pending||task&&task!==requests.pending)return
+    if(task){task=null;markTask()}
+    requests.pending=null;destination=null;requestPuzzle=null
+    if(boulevard)fillStreetOffers()
+    save();closeMenu();notify('Просьба отменена без оплаты')
+}
+function taskStep(){
+    const t=task
+    if(!t||t!==requests.pending||!driving||auto.detour||dist(walker,driveTarget())>8.3)return
+    const a=sideJobs[t.request]
+    if(t.stage<t.steps.length-1){
+        t.stage++;markTask();save()
+        notify(a.actions[t.stage]+' · '+driveTarget().name);tone(663);return
+    }
+    const extra=requestBonus(t),total=t.pay+extra,fresh=!requests.done.includes(a.key)
+    if(fresh)requests.done.push(a.key)
+    requests.recent=[t.request,...requests.recent.filter(x=>x!==t.request)].slice(0,8)
+    const gained=earnXP('side')
+    account.cash+=total;account.weekend.trips++;account.weekend.income+=total
+    task=requests.pending=requestPuzzle=null
+    markTask();fillStreetOffers();save();tone(790)
+    openMenu('reward','<small>'+t.contact+'　·　'+(fresh?'Просьба выполнена':'Повтор')+(gained?' · +'+gained+' опыта':'')+'</small><h2>'+a.title+'</h2>'+
+        row('За работу',rub(t.pay))+(extra?row('Премия',rub(extra),'earned'):'')+row('Итого',rub(total),'earned')+completionBars()+
+        btn('resume','Продолжить поездку','yellow')+btn('side','Найти прохожего'))
+}
+function requestCommand(code){
+    if(code==='reqBook')progressBook()
+    else if(code==='reqContinue'&&overlay==='side'&&!task&&requests.pending){
+        if(!driving)seat(true)
+        task=requests.pending;destination=null;markTask();closeMenu()
+    }else if(code==='reqCancel'&&overlay==='side'||code==='cancelTask'&&task?.request!=null)requestCancel()
+    else if(/^reqPath\d+$/.test(code)&&['side','map'].includes(overlay))requestPath(streetOffers.find(o=>o.v.id===+code.slice(7)))
+    else if(/^reqTake\d+$/.test(code)&&overlay==='reqTalk')startTask(streetOffers.find(o=>o.v.id===+code.slice(7)))
+    else if(code.startsWith('reqP')&&overlay==='reqPuzzle')puzzleInput(code.slice(4))
+    else return false
+    return true
+}
+let requestPuzzle=null
+function puzzleStart(){
+    if(!task||task!==requests.pending||task.stage<task.steps.length-1)return taskStep()
+    const a=sideJobs[task.request],kind=a.kind
+    if(!['word','timing','dial','weight','memory','lights','sort'].includes(kind))return taskStep()
+    const p=requestPuzzle={kind,a,chosen:[],error:'',ready:false}
+    const random=n=>floor(Math.random()*n)
+    if(kind==='timing'){p.center=.32+Math.random()*.42}
+    if(kind==='word'||kind==='memory'||kind==='sort'){
+        const seq=kind==='word'?[...a.arg]:kind==='memory'?reqShuffle(a.arg.split('|')).slice(0,4):Array.from({length:5},(_,i)=>a.maxValue+i*3+random(3))
+        p.answer=seq;p.options=reqShuffle(seq.slice());p.reveal=kind==='memory'
+        if(seq.join()===p.options.join())p.options.push(p.options.shift())
+    }
+    if(kind==='weight'){
+        const units=a.arg==='г'?50:1
+        p.options=reqShuffle([2,3,4,6,7,9].map(v=>v*units))
+        p.total=reqShuffle(p.options.slice()).slice(0,3).reduce((a,b)=>a+b,0)
+    }
+    if(kind==='lights'){
+        p.lamps=Array.from(a.arg,()=>true)
+        const buttons=reqShuffle(p.lamps.map((_,i)=>i)).slice(0,3)
+        for(const i of buttons)flipLamps(p,i)
+        if(p.lamps.every(Boolean))flipLamps(p,1)
+    }
+    if(kind==='dial'){
+        p.total=(1+random(a.maxValue/a.step-1))*a.step
+        p.dial=p.total>a.maxValue*.5?0:a.maxValue
+    }
+    puzzleDraw()
+}
+function flipLamps(p,i){
+    for(let n=i-1;n<=i+1;n++)if(n>=0&&n<p.lamps.length)p.lamps[n]=!p.lamps[n]
+}
+function puzzleDraw(){
+    const p=requestPuzzle,a=p.a,k=p.kind
+    const tiles=()=>'<div class="reqTiles">'+p.options.map((v,i)=>btn('reqP'+i,v+(k==='weight'?' '+a.arg:''),p.chosen.includes(i)?'reqChosen':'')).join('')+'</div>'
+    let block=''
+    if(k==='word'||k==='sort'||k==='memory'){
+        const prompt=k==='word'?'Собери слово «'+a.arg+'»':k==='sort'?a.arg+' · от меньшего к большему':p.reveal?'Запомни порядок':'Повтори по памяти'
+        const seq=p.reveal?p.answer:p.answer.map((_,i)=>p.chosen[i]!=null?p.options[p.chosen[i]]:'_')
+        block='<h3>'+prompt+'</h3><div class="reqDigits">'+seq.join('　')+'</div>'+(p.reveal?btn('reqPhide','Запомнил','yellow'):tiles())
+    }else if(k==='timing'){
+        block='<p>Нажми «Поймать», когда белая стрелка окажется в зелёной зоне.</p><div class="reqGauge"><i style="left:'+(100*p.center-12)+'%"></i><b id="reqNeedle"></b></div>'+btn('reqPnow','Поймать','yellow')
+    }else if(k==='weight'){
+        const sum=p.chosen.reduce((s,i)=>s+p.options[i],0)
+        block='<p>Выбери три груза общим весом '+p.total+' '+a.arg+'.</p>'+row('На весах',sum+' '+a.arg)+tiles()
+    }else if(k==='lights'){
+        block='<p>Зажги все буквы. Нажатие переключает выбранную лампу и соседние.</p><div class="reqLights">'+p.lamps.map((on,i)=>btn('reqP'+i,a.arg[i],on?'lit':'')).join('')+'</div>'
+    }else if(k==='dial'){
+        block=row('Цель',p.total+' '+a.arg)+'<div class="reqDigits">'+p.dial+' '+a.arg+'</div><div class="pair">'+btn('reqPminus','− '+a.step)+btn('reqPplus','+ '+a.step)+'</div>'
+    }
+    openMenu('reqPuzzle','<small>'+task.contact+' · '+driveTarget().name+'</small><h2>'+a.title+'</h2>'+block+(p.error?'<p class="bad">'+p.error+'</p>':'')+btn('resume','К машине'))
+    if(k==='timing'){
+        p.animation=$('reqNeedle').animate([{left:'0%'},{left:'100%'}],{duration:1480,iterations:Infinity,direction:'alternate'})
+    }
+}
+function puzzleInput(code){
+    const p=requestPuzzle
+    if(!p||!task||task!==requests.pending||overlay!=='reqPuzzle')return
+    p.error=''
+    const a=p.a,k=p.kind,i=Number(code)
+    let solved=false
+    if(k==='timing'){
+        if(code!=='now')return
+        const n=$('reqNeedle'),pos=n.getBoundingClientRect(),r=n.parentElement.getBoundingClientRect()
+        solved=abs((pos.left+pos.width*.5-r.left)/r.width-p.center)<=.12
+        if(!solved){tone(143);return}
+    }else if(k==='dial'){
+        p.dial=clip(p.dial+(code==='plus'?1:-1)*a.step,0,a.maxValue);solved=p.dial===p.total
+    }else if(k==='lights'){
+        if(!Number.isInteger(i)||i<0||i>=p.lamps.length)return
+        flipLamps(p,i);solved=p.lamps.every(Boolean)
+    }else if(p.reveal&&code==='hide')p.reveal=false
+    else if(!p.reveal&&p.options[i]!=null&&!p.chosen.includes(i)){
+        if(k==='weight'){
+            p.chosen.push(i)
+            if(p.chosen.length===3){
+                solved=p.chosen.reduce((s,j)=>s+p.options[j],0)===p.total
+                if(!solved){p.chosen=[];p.error='Вес не совпал. Попробуй другую тройку.'}
+            }
+        }else if(p.options[i]===p.answer[p.chosen.length]){
+            p.chosen.push(i);solved=p.chosen.length===p.answer.length
+        }else{
+            p.chosen=[];p.reveal=k==='memory';p.error='Порядок не совпал. Попробуй ещё раз.'
+        }
+    }else return
+    if(solved)return taskStep()
+    tone(p.error?138:508,.08);puzzleDraw()
 }
 
 function courierModule(ui,bank,persist){

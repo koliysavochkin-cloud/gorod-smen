@@ -914,8 +914,90 @@ body.foot #help{left:var(--left);transform:none}
  #workAim{width:29px;height:29px}
  .workPad{gap:4px}
 }
+
+#requestPins{position:absolute;inset:0;pointer-events:none}
+#requestPins .reqPin{position:absolute;left:0;top:0;display:grid;justify-items:center;gap:3px;pointer-events:auto;color:#fff;border:0;background:none;box-shadow:none;padding:0;will-change:transform}
+.reqPin i,.reqRoute i{font-style:normal;font-size:23px;background:#76f6bf;color:#103341;display:grid;place-items:center;min-width:32px;height:32px;border-radius:20px;font-weight:900}
+.reqPin i{border:2px solid #163743;box-shadow:0 2px 6px #0005}
+.reqPin span{background:#0b2836ed;border:1px solid #9de7cc67;border-radius:7px;padding:4px 8px;white-space:nowrap;font-size:13px}
+#shade.reqTalk #modal,#shade.reqBook #modal,#shade.reqPuzzle #modal,#shade.side #modal{width:min(94vw,520px);background:linear-gradient(146deg,#193c49,#0a1c2b 61%);border:1px solid #b5fbdb47;gap:13px}
+.reqHead,.reqMeter div{display:flex;align-items:center;gap:10px}
+.reqHead small{color:#8df2ca}
+#modal .reqHead button{padding:0 8px;min-height:34px;margin-left:auto;border-radius:50%}
+.reqMeters{display:grid;gap:8px;padding:11px 14px;border:1px solid #cfeff11a;border-radius:13px;background:#051a2999}
+.reqMeter{display:grid;gap:4px;font-size:13px}
+.reqMeter b{margin-right:auto}.reqMeter span{color:#b0cad6}.reqMeter strong{color:var(--mc);min-width:46px;text-align:right;font-size:14px}
+.reqMeter i,.reqMeter em{display:block;height:4px;border-radius:3px;background:#e1f6fc20;overflow:hidden}
+.reqMeter em{background:var(--mc)}
+#shade.phone #modal .phoneProgress{padding:8px 11px;font-size:13px;color:#83ecc6;display:flex;justify-content:space-between;gap:6px;min-height:36px;border-radius:12px;border:1px solid #78dfbe44;background:#0c373e}
+.phoneProgress span{font-size:12px;color:#e3f6f7;font-weight:500}
+.phoneProgress strong{line-height:.75;font-size:24px}
+.reqRows{display:grid;gap:6px;overflow:auto;min-height:117px;max-height:min(45vh,420px);scrollbar-width:thin}
+#modal button.reqRoute{gap:12px;padding:10px 12px;text-align:left;background:#193846;border:1px solid #c3ecff17;border-radius:13px;justify-content:flex-start;min-height:59px}
+#modal button.reqRoute:hover{background:#215261;border-color:#78dfbe}
+.reqRoute span{font-size:12px;color:#b8d2db;font-weight:500}
+.reqRoute b{display:block;font-size:15px;color:white;margin-top:3px}
+.reqRoute strong{font-size:13px;color:#9cf4d6;white-space:nowrap;margin-left:auto}
+.reqList{display:grid;grid-template-columns:repeat(2,1fr);gap:4px}
+.reqItem{display:flex;align-items:center;gap:8px;border-radius:9px;padding:10px 8px;color:#d0dce1;background:#ffffff0b;font-size:13px}
+.reqItem i{font-style:normal;color:#a6bac5}
+.reqDone,.reqDone i{color:#93f2cc;background:#1f463f}
+#shade.reqTalk blockquote{margin:0;padding:16px;border-radius:3px 14px 14px 3px;border-left:3px solid #7ae9be;background:#ffffff09;line-height:1.55}
+#shade.reqPuzzle h3{margin:0;font-size:17px}
+.reqDigits{font-size:clamp(16px,3.8vh,22px);font-weight:bold;text-align:center;padding:15px 3px;background:#081e2e;border-radius:12px;color:#ffcf77}
+.reqTiles,.reqLights{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.reqLights{grid-template-columns:repeat(auto-fit,minmax(32px,1fr))}
+#modal .reqLights button{padding:0 2px;font-size:18px}
+#modal .reqLights button.lit{background:#ffe5a0;color:#153247;box-shadow:0 0 16px #fbc14a50}
+#modal .reqChosen{opacity:.42;pointer-events:none;background:#337560}
+.reqGauge{position:relative;margin:14px 6px;height:16px;background:#335461;border-radius:12px}
+.reqGauge i{position:absolute;top:0;height:100%;width:24%;background:#79edbd}
+.reqGauge b{position:absolute;top:-8px;height:32px;width:5px;border-radius:4px;background:white;transform:translateX(-50%);box-shadow:0 1px 5px #14323290}
+@media(max-height:500px){
+ #shade.reqTalk #modal,#shade.reqBook #modal,#shade.reqPuzzle #modal,#shade.side #modal{gap:7px;padding:12px 18px}
+ #shade.reqTalk blockquote{padding:8px 11px;font-size:14px;line-height:1.35}
+ .reqMeter i{height:3px}.reqMeters{gap:3px;padding:6px 11px}
+ .reqMeter{gap:1px;font-size:12px}
+ .reqMeter strong{font-size:12px}
+ .reqRows{max-height:34vh;min-height:70px}
+ #modal button.reqRoute{min-height:46px;padding:4px 8px}
+ .reqDigits{padding:8px 2px}
+ .reqPin span{font-size:11px}
+}
+.storyActions{display:flex;flex-direction:column;gap:10px}
+@media(min-width:555px) and (max-height:765px){
+ #shade.story #modal{display:grid;width:min(95vw,818px);max-height:96dvh;grid-template-columns:1fr 1.08fr;gap:9px 18px;padding:17px 20px;align-items:center}
+ #shade.story #modal>small{grid-area:1/1}
+ #shade.story #modal>h1{grid-area:2/1}
+ #shade.story .reqMeters{grid-area:1/2/3/3;padding:9px 12px}
+ #shade.story .episodes{grid-area:3/1}
+ #shade.story .storyActions{grid-area:3/2}
+ #shade.story .message{padding:10px 12px}
+ #shade.story .message p{font-size:14px}
+ #shade.story #modal button{min-height:37px}
+}
+@media(min-width:555px) and (max-height:435px){
+ #shade.story #modal{grid-template-columns:.94fr 1.06fr;padding:9px 12px;gap:5px 10px}
+ #shade.story .episode{min-height:25px;padding:5px 8px;gap:7px;font-size:13px}
+ #shade.story .episode span,#shade.story .message p{font-size:12px}
+ #shade.story .storyActions{gap:5px}
+ #shade.story #modal button{min-height:31px;padding:3px 7px;font-size:13px}
+ #shade.story .reqMeters{padding:5px 9px}
+ #shade.story .episode i{font-size:14px}
+ #shade.story .message{padding:7px 10px;font-size:14px}
+ #shade.story #modal h1{font-size:24px}
+ #shade.story .message p{margin:2px 0 0;line-height:1.28}
+ #shade.story #modal button.plotPause{min-height:23px}
+}
+@media(max-height:520px) and (min-width:620px){
+ #shade.phone #modal{width:min(460px,75vw);gap:5px}
+ #shade.phone #modal .apps:not(.calls){grid-template-columns:repeat(5,1fr)}
+ #shade.phone #modal .apps i{height:36px;width:36px}
+ #shade.phone .phNote{display:none}
+ #shade.phone [data-cmd=cancelCall]{display:flex}
+}
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=22" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=23" as="script">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -929,7 +1011,7 @@ body.foot #help{left:var(--left);transform:none}
  <div id="nav" class="glass"><div id="progress"><div id="line"></div></div><b id="meters"></b><span id="name"></span></div>
  <div id="pin"><div></div><b id="distance"></b></div>
  <div id="pointer"></div>
- <div id="places"></div>
+ <div id="places"></div><div id="requestPins" hidden></div>
  <button id="storyBtn" title="Сюжет (J)"></button>
  <b id="crewBeacon" class="beacon picked" hidden></b>
  <button id="callPin" hidden></button>
@@ -999,7 +1081,7 @@ const cityAssets=Object.create(null)
  function run(file){
    return new Promise((ok,no)=>{
      const script=document.createElement('script')
-     script.src='assets/'+file+(file==='game.js'?'?v=22':'?v=20')
+     script.src='assets/'+file+(file==='game.js'?'?v=23':'?v=20')
      script.onload=ok
      script.onerror=no
      document.body.appendChild(script)
