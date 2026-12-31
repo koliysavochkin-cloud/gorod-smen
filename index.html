@@ -1,10 +1,10 @@
 <!DOCTYPE html>
 <html lang="ru"><head>
 <meta charset="UTF-8">
-<title>Город смен • Пятый оттиск</title>
+<title>Город смен • Чужая стая</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#122630">
-<meta name="description" content="История в пяти главах, десять профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
+<meta name="description" content="История в пяти главах, двенадцать профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
 <style>:root{color-scheme:dark;--ink:#071c28;--sea:#163340;--gold:#ffbf42;--mint:#74e0bd;--muted:#bad0d8;--edge:clamp(12px,2.4vw,36px);--gap:10px;--button:48px;--top:max(env(safe-area-inset-top),var(--edge));--left:max(env(safe-area-inset-left),var(--edge));--right:max(env(safe-area-inset-right),var(--edge));--bottom:max(env(safe-area-inset-bottom),var(--edge))}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 body,html{width:100%;height:100%;margin:0;overscroll-behavior:none;overflow:hidden;color:#fafcfd;background:#0f2730;font:16px/1.26 'Segoe UI',Arial,sans-serif;touch-action:none}
@@ -402,6 +402,7 @@ body.foot #help{left:var(--left);transform:none}
 #shade.dealer .vehicleCredit summary{cursor:pointer}
 #shade.dealer .vehicleCredit a{color:#ffe0a4;text-decoration:underline}
 #shade.dealer .vehicleCredit p{margin:8px 0 0;font-size:12px;line-height:1.42;overflow-wrap:anywhere}
+#skidInfo{position:absolute;left:0;bottom:calc(100% + 5px);background:#102438ed;border:1px solid #feaf536b;color:#ffbf62;letter-spacing:1px;font-weight:800;font-size:12px;padding:6px 12px;border-radius:8px;white-space:nowrap}#carTouch #handLever{color:#ffcb88;border-color:#ffc47b99;background:#3f2a22ed}#carTouch #handLever.pressed{background:#ffbc5f;color:#151f2b}
 
 #shade:is(.studio,.live,.parts){background:#03132193;backdrop-filter:blur(8px)}
 #shade:is(.studio,.live) #modal{width:min(970px,96vw);padding:clamp(15px,2vw,26px);gap:17px;background:#0d2431f7}
@@ -914,6 +915,45 @@ body.foot #help{left:var(--left);transform:none}
  #workAim{width:29px;height:29px}
  .workPad{gap:4px}
 }
+#duty.atWork{background:linear-gradient(90deg,transparent 45%,#0213235c)}
+.workNav{display:flex;position:absolute;top:var(--e);left:var(--e);gap:8px}
+#duty .workNav button{min-height:42px;padding:0 12px;background:#0a1c2fdf}
+.workBox{position:absolute;right:var(--e);top:50%;transform:translateY(-50%);background:linear-gradient(145deg,#172e43f7,#081729f7);color:white;box-shadow:0 16px 70px #0006;border:1px solid #ffffff25;border-radius:22px;display:grid;gap:clamp(7px,1.8vh,16px);width:min(94vw,clamp(300px,34vw,440px));padding:clamp(16px,3.2vh,30px);max-height:96vh;overflow:auto;pointer-events:auto;touch-action:pan-y}
+.workBox h2,.workBox p{margin:0}
+.workBox h2{line-height:1.08;letter-spacing:-.03em;font-size:1.73em}
+.workBox small{text-transform:uppercase;letter-spacing:.13em;color:#ffcb60;font-weight:800;font-size:.81em}
+.workBox.autoFix small{color:#69e3bf}
+.workBox p{color:#f8fafc;line-height:1.42;font-size:1.08em}
+.workBox strong{color:#bed4e1}
+.workNote{font-size:.92em;color:#abc8dc}
+.problemRow{display:grid;gap:6px}
+#duty .workBox button{min-height:clamp(34px,6.45vh,54px);border-radius:11px}
+#duty .problemRow button{justify-content:flex-start;background:#ffffff0b}
+#duty .workBox .picked{color:#93fadd;background:#17494b;box-shadow:inset 0 0 0 2px #56eac5}
+.benchDial{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.benchDial strong{font-size:1.65em;color:white;font-variant-numeric:tabular-nums}
+#duty .benchDial button{font-size:1.55em;width:2.5em}
+.tuneRail{height:6px;position:relative;background:#40576a;border-radius:8px;margin:9px}
+.tuneRail i,.tuneRail b{position:absolute;top:50%;transform:translate(-50%,-50%);background:#67f8c7;border-radius:5px;width:5px;height:24px}
+.tuneRail b{background:#ffcb60;width:14px;height:14px;border:2px solid #0e2230;border-radius:50%}
+.gridCase{position:relative;width:min(87%,42vh,270px);margin:0 auto}
+.gridCase:before,.gridCase:after{content:'';position:absolute;top:12.5%;right:100%;height:4px;width:7%;transform:translateY(-50%);background:#ffd264;box-shadow:0 0 10px #ffc342}
+.gridCase:after{top:87.5%;left:100%}
+.network{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);aspect-ratio:1;gap:2px}
+#duty.atWork .network button{padding:0;min-height:0;min-width:0;background:#27455b;color:#9eb8ca;border-radius:6px;border:none;position:relative}
+#duty.atWork .network button:disabled{opacity:.25}
+#duty.atWork .network .picked{background:#2b5b69}
+#duty.atWork .network .hasPower{color:#ffce5c;background:#584529}
+.network svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:3.6;stroke-linecap:round}
+.network circle{fill:#102439}
+@media(max-height:500px){
+ .workBox{gap:5px;padding:10px 15px;border-radius:15px;width:clamp(269px,40vw,330px);font-size:12px}
+ .workBox h2{font-size:1.43em}
+ .workBox p{line-height:1.25}
+ #duty .workBox button{min-height:32px}
+ .gridCase{width:min(80%,49vh)}
+ .workBox.currentFix{gap:4px}
+}
 
 #requestPins{position:absolute;inset:0;pointer-events:none}
 #requestPins .reqPin{position:absolute;left:0;top:0;display:grid;justify-items:center;gap:3px;pointer-events:auto;color:#fff;border:0;background:none;box-shadow:none;padding:0;will-change:transform}
@@ -997,7 +1037,7 @@ body.foot #help{left:var(--left);transform:none}
  #shade.phone [data-cmd=cancelCall]{display:flex}
 }
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=23" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=24" as="script">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -1017,14 +1057,14 @@ body.foot #help{left:var(--left);transform:none}
  <button id="callPin" hidden></button>
  <button id="freeBtn" title="Телефон (L)"></button>
  <section id="motor" hidden>
-   <div id="carDial" class="glass"><b id="carSpeed">0</b> км/ч <strong id="gear">P</strong>
+   <div id="carDial" class="glass"><span id="skidInfo" hidden></span><b id="carSpeed">0</b> км/ч <strong id="gear">P</strong>
     <button id="condition" hidden title="Ремонт или маршрут до 24/7 (R)">
       <span class="bodyLine"><span id="hpNote"></span><strong id="hpAmount"></strong></span>
       <span class="hpTrack"></span>
       <span class="kitLine"><kbd>R</kbd><span id="kitKey"></span></span>
     </button>
    </div>
-   <div id="carTouch"><div><button data-key="west">◀</button><button data-key="east">▶</button></div><div><button data-key="down">Тормоз</button><button data-key="up" class="yellow">Газ</button></div></div>
+   <div id="carTouch"><div><button data-key="west">◀</button><button data-key="east">▶</button></div><div><button id="handLever" data-key="emergency">Ручник</button><button data-key="down">Тормоз</button><button data-key="up" class="yellow">Газ</button></div></div>
  </section>
  <button id="cityMap" title="Карта города (G)">
    <canvas id="radar" width="360" height="280"></canvas>
@@ -1081,7 +1121,7 @@ const cityAssets=Object.create(null)
  function run(file){
    return new Promise((ok,no)=>{
      const script=document.createElement('script')
-     script.src='assets/'+file+(file==='game.js'?'?v=23':'?v=20')
+     script.src='assets/'+file+(file==='game.js'?'?v=24':'?v=20')
      script.onload=ok
      script.onerror=no
      document.body.appendChild(script)
