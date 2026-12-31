@@ -262,7 +262,7 @@ function avenueSeat(p,x,z,a,bin=true){
 const streetBatches=new Map()
 function propGeometry(asset){
     const [kind,p,q]=districtKit.meshes[asset]
-    const buf=Uint8Array.from(atob(p),a=>a.charCodeAt(0)),data=new DataView(buf.buffer)
+    const buf=binary(p,Uint8Array),data=new DataView(buf.buffer)
     const n=buf.length/14,xyz=new Float32Array(3*n),norm=new Int8Array(3*n),color=new Float32Array(3*n),uv=new Uint8Array(2*n),temp=new T.Color()
     for(let i=0;i<n;i++){
         const s=i*14
@@ -275,7 +275,7 @@ function propGeometry(asset){
     g.setAttribute('normal',new T.BufferAttribute(norm,3,true))
     g.setAttribute('color',new T.BufferAttribute(color,3))
     if(kind==='spray')g.setAttribute('uv',new T.BufferAttribute(uv,2,true))
-    g.setIndex(new T.BufferAttribute(new Uint16Array(Uint8Array.from(atob(q),v=>v.charCodeAt(0)).buffer),1))
+    g.setIndex(new T.BufferAttribute(binary(q,Uint16Array),1))
     return g
 }
 function streetMaterial(asset){
@@ -320,11 +320,61 @@ function haloTexture(){
         c.fillStyle=g;c.fillRect(0,0,128,128)
     }).map
 }
+// Group static poses by neighbourhood once. A moving or broken prop is never cached
+// as visible: both its exact range and the camera frustum are checked for every frame.
+function indexStreetBatch(b,id){
+    const tiles=new Map()
+    for(const it of b.poses){
+        const x=floor(it.loc.x/64),z=floor(it.loc.z/64),key=x*4096+z
+        let cell=tiles.get(key)
+        if(!cell){cell={x:x*64+32,z:z*64+32,items:[]};tiles.set(key,cell)}
+        cell.items.push(it)
+    }
+    const tree=id.startsWith('trunk')||id.startsWith('leaves')
+    Object.assign(b,{cells:Array.from(tiles.values()),candidates:[],slots:[],x:Infinity,z:Infinity,
+        radius:tree?10:id==='gable'?24:4.7,height:tree?4:2.4})
+}
+function updateStreetBatch(b,p,sphere,view,shadowPass){
+    const {mesh,slots,candidates}=b
+    // Include a guard band so rounding the camera origin cannot drop an object at a border.
+    if(abs(p.x-b.x)>=16||abs(p.z-b.z)>=16){
+        b.x=p.x;b.z=p.z;candidates.length=0
+        const reach=b.far+48
+        for(const c of b.cells)if(abs(c.x-p.x)<=reach&&abs(c.z-p.z)<=reach)candidates.push(c)
+    }
+    let count=0,first=Infinity,last=-1
+    const far=b.far*b.far,near=b.near*b.near
+    sphere.radius=b.radius
+    for(const cell of candidates)for(const it of cell.items){
+        if(it.broken)continue
+        const d=(it.loc.x-p.x)**2+(it.loc.z-p.z)**2
+        if(d>=far||d<near)continue
+        sphere.center.copy(it.loc);sphere.center.y+=b.height
+        if(!shadowPass&&!view.intersectsSphere(sphere))continue
+        if(slots[count]!==it){
+            slots[count]=it
+            mesh.setMatrixAt(count,it.mat);mesh.setColorAt(count,it.color)
+            first=min(first,count);last=count
+        }
+        count++
+    }
+    mesh.count=count;mesh.visible=count>0
+    if(last<first)return
+    for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
+        if(attr.usage!==T.DynamicDrawUsage)attr.setUsage(T.DynamicDrawUsage)
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(first*attr.itemSize,(last-first+1)*attr.itemSize)
+        attr.needsUpdate=true
+    }
+}
 function dressBoulevard(s){
     const updateWalkers=cityWalkers(s)
     cityTowers(s)
     const entries=[],m=new T.Matrix4(),a=new T.Vector3(),v=new T.Quaternion(),k=new T.Vector3()
+    // The street scene stays at the origin. Rebuilding the root would force
+    // THREE to update even the hidden districts and traffic on every frame.
     s.updateMatrixWorld(true)
+    s.matrixAutoUpdate=false
     s.traverse(o=>{
         if(o.userData.props)for(const data of o.userData.props){
             m.fromArray(data,2).premultiply(o.matrixWorld)
@@ -373,6 +423,7 @@ function dressBoulevard(s){
         b.mesh=new T.InstancedMesh(part?.geometry||propGeometry(id),part?.material||streetMaterial(id),b.poses.length)
         b.mesh.frustumCulled=false;b.mesh.castShadow=!['glow','spray'].includes(districtKit.meshes[id]?.[0])&&id!=='cover'&&id!=='drain'
         b.mesh.receiveShadow=true;b.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        indexStreetBatch(b,id)
         s.add(b.mesh)
     }
     const geo=new T.BufferGeometry(),pts=[],scales=[],cc=[]
@@ -399,20 +450,7 @@ function dressBoulevard(s){
         view.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
         const p=camera.position
         updateWalkers(p,view)
-        for(const [id,b] of streetBatches){
-            const big=id.startsWith('trunk')||id.startsWith('leaves')
-            let count=0
-            for(const it of b.poses){
-                if(it.broken)continue
-                const d=(it.loc.x-p.x)**2+(it.loc.z-p.z)**2
-                if(d>=b.far*b.far||d<b.near*b.near)continue
-                sphere.center.copy(it.loc);sphere.center.y+=big?4:2.4;sphere.radius=big?10:id==='gable'?24:4.7
-                if(!renderer.shadowMap.needsUpdate&&!view.intersectsSphere(sphere))continue
-                b.mesh.setMatrixAt(count,it.mat);b.mesh.setColorAt(count,it.color);count++
-            }
-            b.mesh.count=count;b.mesh.visible=count>0
-            if(count){b.mesh.instanceMatrix.needsUpdate=true;b.mesh.instanceColor.needsUpdate=true}
-        }
+        for(const b of streetBatches.values())updateStreetBatch(b,p,sphere,view,renderer.shadowMap.needsUpdate)
     }
 }
 
@@ -1182,41 +1220,33 @@ function goldenHour(s){
         }`
     })
 }
-// Street-space pattern, road wear and the reflection of the opposing row of façades.
-// No auxiliary camera, ray marching or full-screen postprocessing pass.
+// Matte asphalt and paving. The vehicle pose is also used by building windows and brake lights.
 function asphalt(s){
     finishRoads(s)
     const cityPlan=streetAtlas(),material=new T.MeshLambertMaterial({color:0x555966})
-    const vehicle=new T.Vector4(1e4,1e4,1,0),spec=new T.Vector3(),bodyColor=new T.Color()
+    const vehicle=carImage.value
     s.userData.reflections=()=>{
         if(!auto.body||auto.id<0||!auto.body.o.visible||auto.body.o.parent!==s){
             stopLamp.value=0
-            vehicle.x=vehicle.y=carImage.value.x=carImage.value.y=1e4;return
+            vehicle.x=vehicle.y=1e4;return
         }
         const car=auto.body.o,model=motorSpec()
         vehicle.set(car.position.x,car.position.z,cos(car.rotation.y),sin(car.rotation.y))
         stopLamp.value=driving&&(pressed('emergency')||pressed('down')&&auto.speed>=0||pressed('up')&&auto.speed<0||task?.waiting)?1:0
-        spec.set(model.d+.037,model.w*.652,stopLamp.value?2.16:.48)
-        bodyColor.setHex(model.color)
-        carImage.value.copy(vehicle);carTint.value.copy(bodyColor)
+        carTint.value.setHex(model.color)
         carSize.value.set(model.w,model.d,auto.id===BUS_ID?3.04:model.h?model.h:auto.id===2?2.36:auto.id>=4?1.19:auto.id===1?1.82:1.492)
     }
     material.onBeforeCompile=shader=>{
         surfaceMaps(shader)
         shader.uniforms.vehicle={value:vehicle}
-        shader.uniforms.specs={value:spec}
-        shader.uniforms.enamel={value:bodyColor}
-        shader.uniforms.streetMass={value:blockTexture()}
+        shader.uniforms.vehicleSize=carSize
         shader.uniforms.survey={value:cityPlan}
         shader.uniforms.paver={value:districtMap('pavers')}
         shader.uniforms.streetNoise={value:districtMap('asphalt')}
-        shader.uniforms.solar={value:sunVector}
         shader.vertexShader='varying vec3 place;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nplace=(modelMatrix*vec4(position,1.)).xyz;')
-        shader.fragmentShader='varying vec3 place;uniform vec4 vehicle;uniform vec3 specs,enamel;uniform sampler2D streetMass,survey,paver,streetNoise;uniform vec3 solar;\n'+shader.fragmentShader
+        shader.fragmentShader='varying vec3 place;uniform vec4 vehicle;uniform vec3 vehicleSize;uniform sampler2D survey,paver,streetNoise;\n'+shader.fragmentShader
         .replace('#include <opaque_fragment>',`
             vec2 world=place.xz;
-            vec3 eyeRay=normalize(place-cameraPosition);
-            float eyeD=length(place-cameraPosition);
             vec3 mask=texture2D(survey,(world+vec2(626.,664.))/vec2(910.,-925.)+vec2(0.,1.)).rgb;
             float strip=mask.r;
             float road=smoothstep(.49,.65,strip);
@@ -1231,58 +1261,18 @@ function asphalt(s){
             vec3 pool=texture2D(streetNoise,world*.036).rgb;
             float course=surface.r-.5;
             float grain=fine.b-.5;
-            float ripples=course*.62+grain*.39;
-            float water=smoothstep(.524,.641,pool.g*.565+surface.g*.435+gutter*.113+course*.089+.036*tracks+.132*(stones.b-.5));
-            vec3 base=outgoingLight*vec3(.813,.85,.835);
+            float patches=smoothstep(.524,.641,pool.g*.565+surface.g*.435+gutter*.113+course*.089+.036*tracks+.132*(stones.b-.5));
+            vec3 base=outgoingLight*vec3(1.043,1.083,1.092);
             base*=clamp(.992+course*1.67+grain*.99+.54*(pool.r-.5)-.28*tracks-.451*gutter,.25,1.7);
             float reliefLight=.64+.46*grit.g+.26*stones.r;
-            base*=reliefLight*(1.-water*.435);
+            base*=reliefLight*(1.-patches*.19)*shade;
             base*=mix(vec3(.91,.929,1.),vec3(1.134,1.054,.926),stones.b);
             base*=1.-.145*tracks;
-            vec3 normalRoad=normalize(vec3(grit.g-.5,15.+water*19.,stones.g-.5));
-            vec3 refl=reflect(eyeRay,normalRoad);
-            float grazing=pow(max(0.,1.-refl.y),3.);
-            float v=clamp(refl.y+ripples*.046+(.5-surface.g)*.125,0.,1.);
-            vec2 hit=world+refl.xz*(22.+grain*3.);
-            float hitY=v*22.;
-            float hitX=hit.x+hit.y*.814;
-            float wall=(1.-smoothstep(12.,20.,hitY))*smoothstep(.16,.27,abs(sin(hitX*.084)));
-            float windowRow=abs(mod(hitY,3.2)-1.61);
-            float panes=(1.-smoothstep(.93,1.36,windowRow))*(1.-smoothstep(1.04,1.641,abs(mod(hitX,3.5)-1.75)));
-            vec3 reflected=mix(vec3(.465,.494,.542),vec3(.17,.254,.41),v);
-            vec4 mass=texture2D(streetMass,(hit+vec2(683.,714.))/vec2(1024.,1280.));
-            wall=smoothstep(hitY-.28,hitY+.28,mass.a*42.5)*step(.01,mass.a);
-            vec3 building=mix(mass.rgb*mass.rgb*.61,vec3(.058,.096,.143),panes);
-            building+=panes*vec3(.44,.242,.067)*(1.-smoothstep(1.66,4.,hitY));
-            reflected=mix(reflected,building,wall);
-            float highlight=max(0.,dot(refl,solar));
-            float streak=abs(eyeRay.x*solar.z-eyeRay.z*solar.x+ripples*.044);
-            float sparkle=exp(-19.*streak)*max(0.,dot(eyeRay.xz,solar.xz))*exp(-5.*abs(v-solar.y));
-            reflected+=vec3(1.,.51,.19)*(.84*pow(highlight,32.)+sparkle*1.4)*(1.-wall);
-            vec3 lamp=vec3(0.);
-            float h=5.21/max(.039,v);
-            vec2 gleam=world+refl.xz*h;
-            lamp=vec3(1.,.608,.248)*pow(max(0.,cos((gleam.x+gleam.y)*.229)),90.)*.47*smoothstep(1.,5.,crossOffset);
-            float fresnel=(.035+.242*grazing)*(.12+.899*water+.11*surface.g);
-            fresnel*=1.-.32*smoothstep(25.,83.,eyeD);
-            float scatter=clamp(.955+course*1.14+grain*.66+.5*(grit.g-.5),.05,1.57);
-            base*=shade;
-            sparkle*=shade.r;
-            reflected*=mix(.67,1.,shade.r);
-            base+=reflected*fresnel*scatter+lamp*(.094+.407*water)*scatter;
-            base+=vec3(1.,.58,.27)*sparkle*scatter*(.086+.12*water);
             vec2 ctr=world-vehicle.xy;
-            if(dot(ctr,ctr)<183.){
+            if(dot(ctr,ctr)<81.){
                 vec2 car=vec2(dot(ctr,vec2(vehicle.z,-vehicle.w)),dot(ctr,vehicle.wz));
-                vec2 rear=vec2(abs(car.x)-specs.y,car.y-specs.x);
-                float lamps=exp(-abs(rear.x+.08*ripples)*4.411-max(0.,rear.y)*.884)*smoothstep(-.267,.237,rear.y);
-                vec2 front=vec2(abs(car.x)-specs.y,-car.y-specs.x);
-                float spotLight=exp(-abs(front.x)/(max(.05,front.y*.156+.167))-.3*max(0.,front.y))*smoothstep(-.075,.46,front.y);
-                float shadow=1.-smoothstep(.761,1.396,length(vec2(car.x/1.26,car.y/specs.x)));
-                base*=1.-.86*shadow;
-                float skirt=exp(-abs(abs(car.x)-1.)*4.-max(0.,abs(car.y)-specs.x)*5.);
-                base+=scatter*(water+.262)*(vec3(.871,.024,.002)*lamps*specs.z+
-                       vec3(.481,.478,.4)*spotLight+enamel*skirt*.09);
+                vec2 extent=car/(vehicleSize.xy*vec2(1.19,1.025));
+                base*=.26+.74*smoothstep(.55,1.87,dot(extent,extent));
             }
             vec2 pv=world*.298;
             float paving=texture2D(paver,pv).r;
@@ -1294,7 +1284,6 @@ function asphalt(s){
             float bevel=(1.-smoothstep(.006,.034+width,joint))*(1.-smoothstep(.025,.16,width));
             vec3 sidewalk=outgoingLight*vec3(5.36,4.83,4.07)*max(.13,paving)*(.79+.39*pool.g);
             sidewalk*=mix(.63,1.35,smoothstep(.232,.538,strip))*(1.-bevel*.55)*reliefLight;
-            sidewalk+=.02*water*grazing;
             vec3 green=outgoingLight*mix(vec3(.57,1.01,.209),vec3(2.28,2.68,.73),smoothstep(.18,.84,stones.b+.47*(pool.g-.5)));
             green*=max(.31,grit.a*1.48+stones.a*.68)*(.59+surface.r);
             green*=mix(vec3(.854,.825,.753),vec3(1.),smoothstep(.04,.18,abs(strip-.12)));
@@ -1303,7 +1292,7 @@ function asphalt(s){
             outgoingLight=mix(edge,base,road);
             #include <opaque_fragment>`)
     }
-    material.customProgramCacheKey=()=>'city-asphalt-v14'
+    material.customProgramCacheKey=()=>'city-asphalt-matte21'
     const ground=face(s,material,-178,.00048,-201.5,896,925,0,-pi/2)
     ground.castShadow=false;ground.receiveShadow=true
 }
@@ -2217,6 +2206,7 @@ function outside(){
 
 const db=cityAssets.rail
 function binary(s,Type){
+    if(Uint8Array.fromBase64)return new Type(Uint8Array.fromBase64(s).buffer)
     let raw=atob(s),a=new Uint8Array(raw.length)
     for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i)
     return new Type(a.buffer)
@@ -3634,15 +3624,28 @@ function guideStreet(){
     text('part',a?(nearby?a.name:'До входа  ·  '+round(dist(a,walker))+' м'):'7 профессий   /   G · Карта города')
     show('pin',false)
     callIndicator()
-    const taken=[]
-    for(const p of [destination,...spots.filter(x=>x!==destination).sort((a,b)=>dist(a,walker)-dist(b,walker))]){
-        if(!p||p.inactive)continue
+    // Only sort the few pins in range. The selected destination always comes first.
+    const taken=[],pins=[]
+    for(const p of spots){
+        if(p.inactive)continue
+        const range=p.index!==undefined?26:83
+        const d2=(p.x-walker.x)**2+(p.z-walker.z)**2
+        if(p===nearby||d2>range*range&&p!==destination){
+            if(!p.pin.hidden)p.pin.hidden=true
+            continue
+        }
+        p.pin.range2=p===destination?-1:d2
+        pins.push(p)
+    }
+    pins.sort((a,b)=>a.pin.range2-b.pin.range2)
+    for(const p of pins){
         const n=p.pin,d=dist(p,walker),dx=p.x-walker.x,dz=p.z-walker.z
         target.set(p.x,4.7,p.z).project(eye)
         let x=(1+target.x)*innerWidth/2,y=(1-target.y)*innerHeight/2
         let off=target.z>1||x<70||x>innerWidth-70
-        n.hidden=p===nearby||(off||d>(p.index!==undefined?26:83))&&p!==destination
-        if(n.hidden)continue
+        const hide=off&&p!==destination
+        if(n.hidden!==hide)n.hidden=hide
+        if(hide)continue
         const left=cos(walker.yaw)*dx+sin(walker.yaw)*dz<0
         if(off){x=left?98:innerWidth-98;y=innerHeight*.51}
         x=clip(x,96,innerWidth-96);y=clip(y,min(128,innerHeight*.32),innerHeight*.64)
@@ -3778,7 +3781,7 @@ function mountShowcase(){
     curve.push(new T.Vector2(17.1,14.4))
     const cycle=new T.Mesh(new T.LatheGeometry(curve,128),wall);cycle.position.y=.086
     s.add(cycle)
-    const slab=new T.ShaderMaterial({transparent:true,depthWrite:false,vertexShader:`
+    const slab=new T.ShaderMaterial({vertexShader:`
         varying vec3 vPoint;
         void main(){vPoint=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
         fragmentShader:`
@@ -3793,24 +3796,11 @@ function mountShowcase(){
             vec3 floorTint=mix(vec3(.123,.14,.163),vec3(.29,.326,.35),light);
             floorTint*=occlusion;
             float grit=fract(sin(dot(floor(p*567.),vec2(12.99,76.1)))*45365.71);
-            gl_FragColor=vec4(floorTint+(grit-.5)*.009,.901+.093*smoothstep(2.5,4.78,d));
+            gl_FragColor=vec4(floorTint+(grit-.5)*.009,1.);
             #include <colorspace_fragment>
         }`})
     const plane=new T.Mesh(new T.CircleGeometry(14.03,128),slab)
     plane.rotation.x=-pi/2;plane.position.y=.088;plane.renderOrder=-2;s.add(plane)
-}
-let showroomMirror
-function mountReflection(car){
-    if(showroomMirror)showroomMirror.removeFromParent()
-    const ghost=showroomMirror=car.clone()
-    ghost.position.y=.086;ghost.scale.y=-1
-    ghost.traverse(m=>{
-        if(!m.isMesh)return
-        m.castShadow=m.receiveShadow=false
-        if(m.material?.transparent)m.visible=false
-        m.renderOrder=-4
-    })
-    showStage.add(ghost)
 }
 function modelCredit(i){
     const [name,title,artist,uid]=vehicleSources[i]
@@ -3822,7 +3812,7 @@ function dealer(i=account.motor>=6?account.motor:6,ask=false){
     item=i;confirmed=ask;const m=models[i]
     if(showCar)showStage.remove(showCar)
     showCar=(vehicleCache[i]??=courier.sedan(m.kind,m.color,true)).o
-    showCar.position.set(0,.089,0);showStage.add(showCar);mountReflection(showCar);openTime=elapsed
+    showCar.position.set(0,.089,0);showStage.add(showCar);openTime=elapsed
     renderer.shadowMap.needsUpdate=true
     const price=account.garage[i]?'В гараже · '+carHP(i)+'%':rub(m.price)
     const tail=account.garage[i]?btn('takeCar','Сесть за руль','yellow'):account.cash>=m.price?btn(ask?'confirmCar':'buyCar',(ask?'Подтвердить · ':'Купить · ')+price,'yellow'):'<p class="bad">Не хватает '+rub(m.price-account.cash)+'</p>'
@@ -4113,7 +4103,7 @@ function autoStep(dt){
         const hard=pressed('emergency')
         const brakeForce=hard?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)
         // Extra braking from 1 to 10 m/s. Keep parking, reverse and work vehicles unchanged.
-        const assist=passenger?1+.35*clip((v-1)/9,0,1):1
+        const assist=passenger?1+.78*clip((v-1)/9,0,1):1
         const deceleration=brakeForce*(passenger?(hard?1.26:1.4):1)*assist
         speed=sign(v)*max(0,abs(v)-dt*deceleration)
         if(passenger&&v>0&&speed===0&&braking)auto.reversePause=.36
@@ -4262,15 +4252,41 @@ const mapGroups=['Работа','Услуги','Жильё','Бизнес','По
 function category(a){
     return a.index!=null||a.id==='press'?3:a.estate!=null||a.id==='home'?2:a.drive||a.id==='south'?4:a.bank||a.id==='cars'||a.id==='agent'?1:0
 }
+// Keep only a small, overscanned patch of the static map. Icons and directions
+// are still drawn live and the full interactive map keeps its original resolution.
+let radarPatch
+function paintRadarPatch(ctx,x,z,w,h,scale){
+    const a=radarPatch??={canvas:document.createElement('canvas')}
+    const margin=96
+    if(a.scale!==scale||a.canvas.width!==w+2*margin||a.canvas.height!==h+2*margin||
+       abs(x-a.x)*scale>=margin-1||abs(z-a.z)*scale>=margin-1){
+        const tile=a.canvas
+        if(tile.width!==w+margin*2)tile.width=w+margin*2
+        if(tile.height!==h+margin*2)tile.height=h+margin*2
+        const g=tile.getContext('2d',{alpha:false})
+        a.x=x;a.z=z;a.scale=scale
+        g.setTransform(1,0,0,1,0,0)
+        g.fillStyle='#192f40';g.fillRect(0,0,tile.width,tile.height)
+        g.setTransform(scale,0,0,scale,tile.width/2-x*scale,tile.height/2-z*scale)
+        atlasStreets(g,false,false,x,z,max(tile.width,tile.height)/(2*scale)+14)
+        if(z+tile.height/(2*scale)>=261)drawSouth(g,false)
+    }
+    ctx.setTransform(1,0,0,1,0,0)
+    ctx.drawImage(a.canvas,margin+(x-a.x)*scale,margin+(z-a.z)*scale,w,h,0,0,w,h)
+}
 function radar(c,big=false,cab=false){
     const ctx=c.getContext('2d'),w=c.width,h=c.height
     const p=mode==='home'?spot('home'):walker,goal=cab||task?.plot==='escape'?null:big&&!task?spot(mapPick):auto.detour||driveTarget()
     const size=big?1240:driving?242:195,scale=w/size
     const x=big?-174:clip(p.x,-633+size*.37,284-size*.37),z=big?-71:clip(p.z,-668+size*.37,527-size*.37)
+    if(!big)paintRadarPatch(ctx,x,z,w,h,scale)
     ctx.setTransform(scale,0,0,scale,w/2-x*scale,h/2-z*scale)
-    ctx.fillStyle='#192f40';ctx.fillRect(-850,-760,1500,1500)
-    atlasStreets(ctx,big,false,x,z,size*.5+12)
-    if(big||z>129)drawSouth(ctx,big)
+    ctx.lineJoin=ctx.lineCap='round'
+    if(big){
+        ctx.fillStyle='#192f40';ctx.fillRect(-850,-760,1500,1500)
+        atlasStreets(ctx,true,false,x,z,size*.5+12)
+        drawSouth(ctx,true)
+    }
     if(task?.id===4){
         let start=goal
         ctx.strokeStyle='#7edeca';ctx.lineWidth=big?2.54:1.75;ctx.setLineDash([3.2,2])
@@ -5284,8 +5300,12 @@ function cityWalkers(s){
             matrix.makeRotationX(-pi/2).scale(scale.set(1.74,1.26,1)).setPosition(x1,.131,z1)
             if(shadows.count<72)shadows.setMatrixAt(shadows.count++,matrix)
         }
-        shadows.instanceMatrix.needsUpdate=true
-        for(let b of groups){b.mesh.instanceMatrix.needsUpdate=true;b.pace.needsUpdate=true}
+        shadows.visible=shadows.count>0
+        if(shadows.visible)shadows.instanceMatrix.needsUpdate=true
+        for(const b of groups){
+            b.mesh.visible=b.mesh.count>0
+            if(b.mesh.visible){b.mesh.instanceMatrix.needsUpdate=true;b.pace.needsUpdate=true}
+        }
     }
 }
 // A skyline beyond the drivable streets, kept separate from near-field street fog.
@@ -5399,7 +5419,7 @@ function ringTraffic(){
     })
     const spline=new T.CatmullRomCurve3(line,true)
     spline.arcLengthDivisions=1200
-    return {getLength:()=>spline.getLength(),getPoint:u=>spline.getPointAt(u)}
+    return {getLength:()=>spline.getLength(),getPoint:(u,out)=>spline.getPointAt(u,out)}
 }
 function drawSouth(ctx,big){
     ctx.fillStyle='#324c45';ctx.fillRect(-261,261,522,251)
@@ -5451,13 +5471,10 @@ function southSurface(s){
             vec4 grit=texture2D(relief,pos*.83);
             albedo*=mix(.49+grit.a*1.17,.73+grit.g*.54,road);
             outgoingLight*=albedo*light*pavementLight(pos,grain.r-.5);
-            vec3 dir=normalize(venue-cameraPosition);
-            float sky=pow(max(0.,1.+dir.y),4.);
-            float shine=pow(max(0.,dot(dir,normalize(vec3(.196,-.207,-1.)))),27.);
-            outgoingLight+=road*(.1+.9*smoothstep(.31,.67,grain.g*.38+wide.g*.62))*(vec3(.091,.086,.092)*sky+vec3(.4,.212,.074)*shine)*light;
+            outgoingLight*=1.+.14*road;
             #include <opaque_fragment>`)
     }
-    m.customProgramCacheKey=()=>'southern-park'
+    m.customProgramCacheKey=()=>'southern-park-matte21'
     const ground=face(s,m,0,.001,386.5,512,251,0,-pi/2)
     s.userData.south=[ground];ground.castShadow=false;ground.receiveShadow=true
 }
@@ -6021,7 +6038,7 @@ function trafficLoops(){
         const smooth=rail.map((v,i)=>v.clone().multiplyScalar(.25).addScaledVector(pick(rail,i-1),.233).addScaledVector(pick(rail,i+1),.233).addScaledVector(pick(rail,i-2),.142).addScaledVector(pick(rail,i+2),.142))
         const curve=new T.CatmullRomCurve3(smooth,true)
         curve.arcLengthDivisions=smooth.length*6
-        return {getLength:()=>curve.getLength(),getPoint:t=>curve.getPointAt(t)}
+        return {getLength:()=>curve.getLength(),getPoint:(t,out)=>curve.getPointAt(t,out)}
     }
     const a=[-64,-2],b=[62,2],c=[5,-64],d=[-4,63],l=[-163,-92],h=[-120,-139],m=[-123,1],w=[-275,-20],u=[30,-236],f=[-113,-207],n=[116,-285],e=[145,-9],j=[228,80],o=[191,-115],y=[163,115],k=[99,147],s=[9,146],i=[-56,160],z=[-238,94],p=[-173,18],q=[65,67],r=[-65,65]
     return [
@@ -7139,7 +7156,7 @@ const peoplePack=cityAssets.cast
 const faceCache=[],wardrobe=new Map(),players=[]
 function dress(id){
     if(faceCache[id])return faceCache[id]
-    const unpack=(s,A)=>new A(Uint8Array.from(atob(s),x=>x.charCodeAt(0)).buffer)
+    const unpack=binary
     return faceCache[id]=peoplePack.actors[id].parts.map(p=>{
         const g=new T.BufferGeometry(),pos=Float32Array.from(unpack(p.p,Int16Array),v=>v*.0001)
         g.setAttribute('position',new T.BufferAttribute(pos,3))
@@ -7400,7 +7417,7 @@ function makeStage(){
         const glow=new T.Sprite(new T.SpriteMaterial({map:haloTexture(),color:c,transparent:true,opacity:.43,blending:T.AdditiveBlending,depthWrite:false}))
         glow.position.set(x,y,z);glow.scale.setScalar(size);p.add(glow)
     }
-    const asphalt=new T.MeshPhongMaterial({map:districtMap('asphalt').clone(),color:0x9ca5c3,specular:0x9bbeda,shininess:13})
+    const asphalt=new T.MeshLambertMaterial({map:districtMap('asphalt').clone(),color:0x9ca5c3})
     asphalt.map.repeat.set(16,16);asphalt.map.wrapS=asphalt.map.wrapT=T.RepeatWrapping;asphalt.map.needsUpdate=true
     face(s,asphalt,0,-.015,0,96,96,0,-pi/2)
     for(let i=-9;i<=9;i++){
@@ -8076,7 +8093,7 @@ function pursuit(dt){
 
 let deskGame=null
 const printPanels={
- 2:['Стол печатника','Совмести бирюзовый оттиск с красным. Сдвигай плёнку стрелками.'],
+ 2:['Стол печатника','Перетащи бирюзовый оттиск на красный или двигай его стрелками.'],
  7:['Машинный зал','Нужны уровни 3, 5 и 1. Выбери бак, затем второй бак. Вода течёт до упора.'],
  12:['Журнал таксопарка','Восстанови порядок событий. Выбирай карточки от самого раннего к последнему.'],
  16:['Две дорожки','Настрой частоту и сдвиг так, чтобы обе записи совпали.'],
@@ -8092,14 +8109,64 @@ function openDesk(n){
     const offsets=[[.19,.67],[.52,.27],[.81,.61]]
     deskGame={n,x:-3,y:2,water:[9,0,0],from:-1,picked:[],freq:5,phase:1,turn:[1,3,2,1],spots:offsets,found:[],lamp:[.5,.5]}
     const [title,tip]=printPanels[n]
-    openMenu('clue','<div class="row"><small>0'+(chapterNo()+1)+'　/　'+currentLine()+'</small>'+btn('deskExit',icon('close'),'miniExit')+'</div><h2>'+title+'</h2><p>'+tip+'</p><div id="evidence"></div><div id="deskResult" aria-live="polite"></div>')
+    openMenu('clue','<header class="deskHead"><div><small>0'+(chapterNo()+1)+'　/　'+currentLine()+'</small><h2>'+title+'</h2></div>'+btn('deskExit','В город '+icon('close'),'miniExit')+'</header><p class="deskHint">'+tip+'</p><div id="evidence"></div><div id="deskResult" aria-live="polite"></div>')
+    $('modal').dataset.desk=n
     paintDesk()
+}
+// Keep the canvas mounted for the entire drag, including pointer capture on touch screens.
+const registerStep=23
+function registerBoard(d){
+    const arrows=[['regYM','Вверх',0],['regXM','Влево',-90],['regXP','Вправо',90],['regYP','Вниз',180]]
+    const padMarkup=arrows.map(([cmd,label,deg])=>'<button data-cmd="'+cmd+'" aria-label="'+label+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" style="transform:rotate('+deg+'deg)"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>').join('')
+    $('evidence').innerHTML='<canvas id="evidenceBoard" width="760" height="346" aria-label="Перемещай бирюзовый оттиск пальцем или мышью"></canvas><div class="registerPad">'+padMarkup+'<button data-cmd="deskReset" title="Сначала" aria-label="Сначала"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/></svg></button></div>'
+    $('deskResult').innerHTML='<span id="registerNote"></span>'+btn('deskWin','Дальше　→','yellow')
+    // Swipes can suppress the synthetic click that follows the next touch.
+    const pad=$('evidence').querySelector('.registerPad')
+    let directTouch=false
+    pad.onpointerdown=e=>{
+        directTouch=e.pointerType==='touch'
+        const cmd=e.target.closest('button')?.dataset.cmd
+        if(cmd&&directTouch&&e.isPrimary){e.preventDefault();deskAction(cmd)}
+    }
+    pad.onclick=e=>{if(directTouch&&e.detail)e.stopPropagation()}
+    const board=$('evidenceBoard')
+    let grab=null
+    board.onpointerdown=e=>{
+        if(e.button!==0||grab||d!==deskGame)return
+        board.setPointerCapture(e.pointerId)
+        const b=board.getBoundingClientRect()
+        grab={id:e.pointerId,x:e.clientX,y:e.clientY,startX:d.x,startY:d.y,
+              stepX:b.width*registerStep/board.width,stepY:b.height*registerStep/board.height}
+    }
+    board.onpointermove=e=>{
+        if(e.pointerId!==grab?.id||d!==deskGame)return
+        const x=clip(grab.startX+round((e.clientX-grab.x)/grab.stepX),-4,4)
+        const y=clip(grab.startY+round((e.clientY-grab.y)/grab.stepY),-4,4)
+        if(x!==d.x||y!==d.y){d.x=x;d.y=y;paintDesk()}
+    }
+    board.onpointerup=e=>{
+        board.onpointermove(e)
+        if(e.pointerId===grab?.id)grab=null
+    }
+    board.onlostpointercapture=board.onpointercancel=e=>{if(e.pointerId===grab?.id)grab=null}
+}
+function registerUpdate(d){
+    if(!$('evidenceBoard'))registerBoard(d)
+    const matched=!d.x&&!d.y
+    if(matched&&!d.solved)tone(593,.09)
+    d.solved=matched
+    const board=$('evidenceBoard')
+    board.classList.toggle('aligned',matched)
+    evidenceArt(board,d)
+    text('registerNote',matched?'✓ Оттиски совпали':'Осталось шагов　'+(abs(d.x)+abs(d.y)))
+    $('deskResult').querySelector('button').disabled=!matched
 }
 function counterBtns(name,value,label){
     return '<div class="adjust">'+btn(name+'M','−')+'<span>'+label+'　<b>'+value+'</b></span>'+btn(name+'P','+')+'</div>'
 }
 function paintDesk(hint=''){
     const d=deskGame,n=d.n,holder=$('evidence')
+    if(n===2)return registerUpdate(d)
     let isDone=false,body=''
     if(n===7){
         body='<div class="pumps">'+d.water.map((v,i)=>btn('pour'+i,'<span style="height:'+(v/[9,5,4][i]*100)+'%"></span><b>'+v+' / '+[9,5,4][i]+'</b><small>Нужно '+[3,5,1][i]+'</small>',i===d.from?'selected':'')).join('')+'</div>'
@@ -8112,10 +8179,7 @@ function paintDesk(hint=''){
         isDone=d.turn.every(v=>v===0)
     }else{
         body='<canvas id="evidenceBoard" width="760" height="346"></canvas>'
-        if(n===2){
-            body+=counterBtns('regX',d.x,'Горизонталь')+counterBtns('regY',d.y,'Вертикаль')
-            isDone=!d.x&&!d.y
-        }else if(n===16){
+        if(n===16){
             body+=counterBtns('freq',d.freq,'Частота')+counterBtns('phase',d.phase,'Сдвиг')
             isDone=d.freq===3&&d.phase===4
         }else{hint='Проявлено '+d.found.length+' / 3';isDone=d.found.length===3}
@@ -8178,7 +8242,7 @@ function evidenceArt(canvas,d){
             }
             g.stroke()
         }else{
-            g.translate(380+d.x*k*23,173+d.y*k*23)
+            g.translate(380+d.x*k*registerStep,173+d.y*k*registerStep)
             for(let r of [109,94,52]){g.beginPath();g.arc(0,0,r,0,tau);g.stroke()}
             for(let j=0;j<20;j++){g.fillRect(-2,98,4,8);g.rotate(pi/10)}
             g.font='900 50px Arial';g.textAlign='center';g.fillText('V',0,17)
@@ -8192,11 +8256,15 @@ function deskAction(code){
     if(!d)return false
     if(code==='deskExit'){leaveStory();return true}
     if(code==='deskWin'&&d.solved){deskGame=null;tone(762);nextBeat();return true}
-    if(code==='deskReset'){openDesk(d.n);return true}
+    if(code==='deskReset'){
+        if(d.n===2){d.x=-3;d.y=2;paintDesk()}
+        else openDesk(d.n)
+        return true
+    }
     const k=+code.at(-1),by=code.endsWith('P')?1:-1
     let hint=''
     if(/^reg[XY][MP]$/.test(code)){
-        const key=code[3].toLowerCase();d[key]=clip(d[key]+by,-5,5)
+        const key=code[3].toLowerCase();d[key]=clip(d[key]+by,-4,4)
     }else if(/^turn[0-3]$/.test(code))d.turn[k]=(d.turn[k]+1)%4
     else if(/^clip[0-3]$/.test(code)){
         if(k===d.picked.length)d.picked.push(k)
@@ -10583,6 +10651,8 @@ function commercial(i,j,index){
 // One Blender body and one paint for the whole trip. Wheels share one draw per car.
 const cityWheelPose=new T.Object3D(),trafficFades=new Map()
 function rollCityCar(car){
+    if(car.lastRoll===car.travel)return
+    car.lastRoll=car.travel
     for(const [i,[x,y,r]] of car.mounts.entries()){
         cityWheelPose.position.set(x,r,-y)
         cityWheelPose.rotation.set((x<0?1:-1)*car.travel/r,x<0?pi:0,0,'YXZ')
@@ -10643,6 +10713,7 @@ function instantiateCars(){
         drivers.push({o:a,type,tint,car,path,sign:-1,cx:0,cz:0,d:(floor(i/circuits.length)+.163+id*.41)%count/count,len:path.getLength(),speed:id<4?6.1:id===7?10.3:8.1,half:van?2.894:2.246})
     }
 }
+const trafficPos=v3(),trafficAhead=v3()
 function trafficTick(dt){
     world.userData.impacts?.tick(dt)
     world.userData.pedestrians?.tick(dt,player)
@@ -10650,19 +10721,20 @@ function trafficTick(dt){
     const p=player
     for(const a of drivers){
         const {path,sign,o}=a,b=o.position,dx=p.x-b.x,dz=p.z-b.z
-        const forward=-sin(o.rotation.y)*dx-cos(o.rotation.y)*dz,lateral=abs(cos(o.rotation.y)*dx-sin(o.rotation.y)*dz)
+        const sy=sin(o.rotation.y),cy=cos(o.rotation.y)
+        const forward=-sy*dx-cy*dz,lateral=abs(cy*dx-sy*dz)
         const yieldTo=forward>0&&forward<a.half+(p.auto?5.7:3)&&lateral<(p.auto?2.36:1.53)
         const moving=!yieldTo||!p.auto&&abs(p.v)>3
         a.stopped=!moving
         if(moving||a.bump){
             if(moving)a.d=(a.d-sign*dt*a.speed/a.len+1)%1
-            let q=path.getPoint(a.d),next=path.getPoint((a.d-sign*.001+1)%1)
+            const q=path.getPoint(a.d,trafficPos),next=path.getPoint((a.d-sign*.001+1)%1,trafficAhead)
             const heading=Math.atan2(q.x-next.x,q.z-next.z)
             if(a.bump)moveDeflectedCar(a,world,q,heading,dt)
             else{o.position.set(q.x+a.cx,.018,q.z+a.cz);o.rotation.y=heading}
         }
         const range2=(p.x-b.x)**2+(p.z-b.z)**2
-        o.visible=range2<215*215
+        o.matrixWorldAutoUpdate=o.visible=range2<215*215
         if(moving)a.car.travel+=dt*a.speed
         if(o.visible)rollCityCar(a.car)
         if(a.car.faded&&jobMode!=='courier')fadeCityCar(a,false)
@@ -10818,10 +10890,12 @@ function extensions(){
     }
 }
 function districtTick(p){
-    for(const g of world.userData.south||[])g.visible=p.z>20
-    for(const g of districts)g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<225**2
-    for(const g of world.children)if(g.userData.store)g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<(g.userData.commerce?120:225)**2
-    for(const g of outerRoads)g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<246**2
+    // Re-enable each group before its first visible frame, including after a taxi trip.
+    for(const g of world.userData.south||[])g.matrixWorldAutoUpdate=g.visible=p.z>20
+    for(const g of districts)g.matrixWorldAutoUpdate=g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<225**2
+    const stores=world.userData.shops??=world.children.filter(g=>g.userData.store)
+    for(const g of stores)g.matrixWorldAutoUpdate=g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<(g.userData.commerce?120:225)**2
+    for(const g of outerRoads)g.matrixWorldAutoUpdate=g.visible=(p.x-g.position.x)**2+(p.z-g.position.z)**2<246**2
     if(broker)animatePerson(broker,performance.now()*.001,p)
     world.userData.dome.position.set(p.x,0,p.z)
 }
@@ -10835,127 +10909,34 @@ const metallicLookup=[
 const currentMaterials=new Map()
 const finishes8={}
 function paintMetal(studio=false,glazed=false){
-    const key='car14-'+studio+'-'+glazed
+    const key='car21-'+studio+'-'+glazed
     if(finishes8[key])return finishes8[key]
-    const material=new T.MeshPhongMaterial({vertexColors:true,shininess:98,specular:0x393e42,transparent:glazed,depthWrite:!glazed,side:T.DoubleSide,forceSinglePass:true})
+    // Diffuse paint with baked occlusion, a soft sky tint and real brake lights.
+    // No cubemap lookups or per-pixel search for reflected buildings.
+    const material=new T.MeshLambertMaterial({vertexColors:true,transparent:glazed,depthWrite:!glazed,side:T.DoubleSide,forceSinglePass:true})
     material.customProgramCacheKey=()=>key
     material.onBeforeCompile=shader=>{
-        surfaceMaps(shader)
-        shader.uniforms.streetMass={value:blockTexture()}
+        if(!studio)shader.uniforms.streetField=streetLightField
         shader.uniforms.vehiclePose=carImage
         shader.uniforms.stopping=stopLamp
-        shader.uniforms.outsideSky={value:districtMap('skydome')}
-        shader.vertexShader='attribute vec4 finish;varying vec4 vTrim;varying vec3 vBodyPos,vLocation;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vTrim=finish; vBodyPos=position;vLocation=(modelMatrix*vec4(position,1.)).xyz;')
-        shader.fragmentShader=`uniform sampler2D outsideSky,streetMass;
-        uniform vec4 vehiclePose;
-        uniform float stopping;
-        varying vec4 vTrim;
-        varying vec3 vBodyPos,vLocation;
-        float panel(vec3 r,vec3 p,vec3 n,vec3 u,vec3 v,vec2 size,float fade){
-            float d=dot(n,r);
-            vec3 t=vLocation+r*(dot(p-vLocation,n)/max(.001,d))-p;
-            vec2 q=abs(vec2(dot(t,u),dot(t,v)))-size;
-            return (1.-smoothstep(-fade,fade,max(q.x,q.y)))*step(.001,d);
-        }
-        `+shader.fragmentShader
-          .replace('#include <specularmap_fragment>',`float specularStrength=(1.-vTrim.y)*(.18+.64*vTrim.z); `)
-          .replace('#include <opaque_fragment>',`
-            vec3 V=normalize(vViewPosition);
-            vec3 ray=inverseTransformDirection(reflect(-V,normal),viewMatrix);
-            vec3 wp=inverseTransformDirection(normal,viewMatrix);
-            float edge=pow(clamp(1.-abs(dot(V,normal)),0.,1.),4.);
-            float angle=atan(ray.x,ray.z)*.15915494;
-            float wet=vTrim.z,metal=vTrim.x;
-            float y=ray.y;
-            float pearl=smoothstep(.78,.87,wet)*(1.-step(.96,wet));
-            float base=clamp(vBodyPos.y*1.08+.31,.37,1.);
-            vec3 env=vec3(.11,.12,.15);
-            ${studio?`
-            vec3 X=vec3(1.,0.,0.),Y=X.zxy,Z=Y.zxy;
-            float blur=.064+vTrim.y*vTrim.y*1.78;
-            env=mix(vec3(.141,.15,.167),vec3(.028,.036,.051),smoothstep(-.52,.012,y));
-            env+=vec3(.36,.39,.45)*smoothstep(.07,.46,y);
-            env+=vec3(.8,.86,.93)*smoothstep(.05,.13,y)*(1.-smoothstep(.16,.42,y));
-            env+=vec3(2.98,3.07,3.21)*panel(ray,vec3(-1.,4.22,0.),Y,X,Z,vec2(1.61,4.84),blur*1.93);
-            env+=vec3(4.5,4.14,3.86)*panel(ray,vec3(2.49,4.1,.08),Y,X,Z,vec2(.376,4.),blur);
-            env+=vec3(1.71,1.81,2.1)*panel(ray,vec3(4.,2.,-1.),X,Y,Z,vec2(.42,3.3),blur);
-            env+=vec3(1.82,1.96,2.24)*panel(ray,vec3(-5.,1.29,-3.),-X,Y,Z,vec2(1.57,1.7),blur);
-            env+=vec3(2.2,2.23,2.35)*panel(ray,vec3(1.3,1.51,-5.),-Z,X,Y,vec2(2.3,.28),blur);
-            env+=vec3(1.68,1.59,1.54)*panel(ray,vec3(-.2,2.17,5.),Z,X,Y,vec2(2.8,.85),blur);
+        const varying='varying vec4 vTrim;varying vec3 vBodyPos,vLocation;\n'
+        shader.vertexShader='attribute vec4 finish;'+varying+shader.vertexShader.replace('#include <begin_vertex>',
+            '#include <begin_vertex>\n vTrim=finish; vBodyPos=position;vLocation=(modelMatrix*vec4(position,1.)).xyz;')
+        shader.fragmentShader='uniform sampler2D streetField;uniform vec4 vehiclePose;uniform float stopping;\n'+varying+
+          shader.fragmentShader.replace('#include <opaque_fragment>',`
+            vec3 upNormal=inverseTransformDirection(normal,viewMatrix);
+            float sky=smoothstep(-.52,.91,upNormal.y);
+            ${glazed?`
+            float angle=1.-abs(dot(normalize(cameraPosition-vLocation),upNormal));
+            vec3 tint=mix(vec3(.012,.029,.045),vec3(.058,.102,.136),sky);
+            outgoingLight=mix(tint,vec3(.09,.144,.171),.57*angle*angle)+.054*outgoingLight;
+            diffuseColor.a*=.832+.106*angle;
             `:`
-            float roof=.074+.084*fract(sin(floor(angle*24.+.5)*12.21)*839.373);
-            vec2 skyUv=vec2(atan(ray.x,-ray.z)*.15915494+.5,asin(clamp(ray.y,-1.,1.))*.31830989+.5);
-            vec3 sky=texture2D(outsideSky,skyUv).rgb*vec3(1.57,1.68,1.83);
-            env=mix(vec3(.112,.107,.116),vec3(.063,.093,.119),smoothstep(-.09,.043,y));
-            float stripe=step(.73,fract(y*27.))*step(.42,fract(angle*138.));
-            env+=stripe*vec3(.42,.225,.113)*smoothstep(0.,.068,y);
-            env=mix(env,sky,smoothstep(roof-.026,roof+.023,y));
-            // The very same metre-scale height field is used by building windows and car paint.
-            float nearView=1.-smoothstep(39.,63.,length(vViewPosition));
-            float hit=0.;
-            if(nearView>.01 && wet>.26 && ray.y>-.36){
-                for(int i=1;i<=7;i++){
-                    float t=float(i)*7.;
-                    vec3 q=vLocation+ray*t;
-                    vec4 blockMass=texture2D(streetMass,(q.xz+vec2(683.,714.))/vec2(1024.,1280.));
-                    if(q.y<=.03||q.y>=blockMass.a*42.5)continue;
-                    hit=t;
-                    float delta=3.5;
-                    for(int j=0;j<3;j++){
-                        vec3 p=vLocation+ray*(hit-delta);
-                        float h=texture2D(streetMass,(p.xz+vec2(683.,714.))/vec2(1024.,1280.)).a*42.5;
-                        if(p.y<h)hit-=delta;
-                        delta*=.5;
-                    }
-                    vec3 contact=vLocation+ray*hit;
-                    vec2 tile=vec2(dot(contact.xz,vec2(.943,1.)),contact.y)/vec2(3.43,3.2);
-                    vec2 cell=abs(fract(tile)-.5);
-                    float lamp=step(.73,fract(sin(dot(floor(tile),vec2(8.325,7.353)))*897.291));
-                    vec2 windowEdge=1.-smoothstep(vec2(.19,.178),vec2(.389,.344),cell);
-                    vec3 masonry=blockMass.rgb*blockMass.rgb*.82;
-                    vec3 inside=mix(vec3(.039,.086,.146),vec3(.923,.552,.197),lamp);
-                    vec3 building=mix(masonry,inside,windowEdge.x*windowEdge.y);
-                    building+=.157*smoothstep(.401,.5,cell.y);
-                    env=mix(env,building,nearView*(.935-.004*hit));
-                    break;
-                }
-            }
-            float sun=max(0.,dot(ray,normalize(vec3(.196,.207,-1.))))*(1.-step(.01,hit)*nearView*.9);
-            env+=vec3(3.2,1.38,.65)*pow(sun,60.)+vec3(6.,4.8,2.732)*pow(sun,640.);
-            `}
-            // Metallic flakes stay in object space and fade into the base coat at distance.
-            float nearPaint=1.-smoothstep(6.,19.,length(vViewPosition));
-            vec2 bodyUV=vec2(vBodyPos.x+vBodyPos.z*.676,vBodyPos.y+.42*vBodyPos.z);
-            vec4 fleck=texture2D(relief,bodyUV*1.94);
-            float horizon=1.-smoothstep(.02,.23,abs(ray.y-.089));
-            float rimSun=smoothstep(.43,1.,wp.y);
-            env+=vec3(.38,.435,.521)*(.62+.38*wp.y)*horizon;
-            vec3 tint=diffuseColor.rgb;
-            float skirt=mix(1.,base,step(.461,metal))*(1.-.32*pearl*(1.-smoothstep(.17,.79,vBodyPos.y)));
-            vec3 lit=outgoingLight*(1.-.608*pearl)*skirt;
-            float gloss=metal*(.18+.82*wet);
-            lit+=env*(.005+.036*metal+.033*wet+.33*edge*wet)*(.18+.82*wet);
-            lit+=tint*env*(.457*pearl+.61*gloss)*skirt;
-            lit+=env*(.185*metal*metal)*(1.-pearl);
-            if(wet<.001){
-                vec3 p=vBodyPos;
-                float tire=length(p.yz);
-                if(tire>.31){
-                    float grooves=sin(atan(p.y,p.z)*72.+abs(p.x)*53.);
-                    lit*=.62+.52*smoothstep(-.85,-.54,grooves);
-                    lit+=.009*max(dot(wp,normalize(vec3(1.,1.,-.8))),0.);
-                }
-            }
-            // Clearcoat highlights remain neutral over the coloured metallic base.
-            float coat=pearl*(.073+.355*edge+.031*rimSun);
-            lit+=env*coat*mix(.47,1.,base);
-            lit+=pearl*tint*(.116+.208*rimSun)*smoothstep(.38,.95,vBodyPos.y);
-            if(pearl>.5){
-                float facing=abs(dot(V,normal));
-                float flash=smoothstep(.62,.834,fleck.r);
-                lit+=nearPaint*(.051*flash+(fleck.g-.5)*.026)*max(vec3(.094),env)*(.36+.64*facing);
-                lit*=1.-nearPaint*.194*smoothstep(.53,.86,fleck.b)*(1.-smoothstep(.215,.553,vBodyPos.y));
-            }
+            float panel=smoothstep(.72,.86,vTrim.z);
+            float height=smoothstep(.14,1.08,vBodyPos.y);
+            vec3 lit=outgoingLight*mix(.92,.74+.16*height+.055*sky,panel);
+            lit+=diffuseColor.rgb*(.034+.18*panel)*sky;
+            lit+=vec3(.019,.026,.034)*sky*(vTrim.x+.47*panel);
             ${studio?'':`
             vec2 shadowPos=vLocation.xz+vLocation.y*vec2(-.196,1.)*3.86;
             float sunShade=texture2D(streetField,(shadowPos+vec2(683.,714.))/vec2(1024.,1280.)).g;
@@ -10967,16 +10948,9 @@ function paintMetal(studio=false,glazed=false){
                 lightGain=.52+braking*4.9;
                 lit+=braking*vec3(.46,.064,.022);
             }
-            lit+=vTrim.w*tint*lightGain;
-            ${glazed?`
-            float film=.161+.635*edge;
-            float band=smoothstep(.92,1.53,vBodyPos.y);
-            lit=vec3(.006,.018,.028)+env*film*vec3(.74,.906,1.032)+outgoingLight*.035;
-            lit*=1.-.22*band;
-            lit+=vec3(.042,.055,.061)*horizon;
-            diffuseColor.a*=clamp(.821+.178*edge+dot(env,vec3(.024)),.43,.957);
-            `:''}
+            lit+=vTrim.w*diffuseColor.rgb*lightGain;
             outgoingLight=lit/(1.+max(vec3(0.),lit-.68)*.83);
+            `}
             #include <opaque_fragment>
           `)
     }
@@ -11007,8 +10981,9 @@ function detailedCart(id,c){
     }
     const [positions,norm,idx,wheels,dirt]=coachwork[id]
     const paintIndex=[],tone=[]
-    const read=(raw,D)=>new D(Uint8Array.from(atob(raw),s=>s.charCodeAt(0)).buffer)
-    const p=Float32Array.from(read(positions,Int32Array),x=>.0001*x),n=read(norm,Int8Array),ao=read(dirt,Uint8Array)
+    const read=typeof binary==='function'?binary:(raw,D)=>new D(Uint8Array.from(atob(raw),s=>s.charCodeAt(0)).buffer)
+    const pos=read(positions,Int32Array),p=new Float32Array(pos.length),n=read(norm,Int8Array),ao=read(dirt,Uint8Array)
+    for(let i=0;i<pos.length;i++)p[i]=pos[i]*.0001
     const rgb=new Float32Array(p.length),normals=new Int8Array(p.length),params=new Float32Array(n.length)
     const paintColors=coachwork.paint.map(([value,paint])=>new T.Color(paint?c:value))
     for(let i=0;i<p.length/3;i++){
@@ -11027,13 +11002,18 @@ function detailedCart(id,c){
     const all=read(idx,Uint16Array)
     if(id.startsWith('rim'))g.setIndex(new T.BufferAttribute(all,1))
     else{
-        const body=[],windows=[]
+        // Write the two material groups directly into a single typed index buffer.
+        let split=0
+        for(let i=0;i<all.length;i+=3)if(n[all[i]*4+3]!==9)split+=3
+        const packed=new Uint16Array(all.length)
+        let opaque=0,glass=split
         for(let i=0;i<all.length;i+=3){
-            const to=n[all[i]*4+3]===9?windows:body
-            to.push(all[i],all[i+1],all[i+2])
+            const window=n[all[i]*4+3]===9,k=window?glass:opaque
+            packed[k]=all[i];packed[k+1]=all[i+1];packed[k+2]=all[i+2]
+            if(window)glass+=3;else opaque+=3
         }
-        g.setIndex(new T.BufferAttribute(Uint16Array.from(body.concat(windows)),1))
-        g.addGroup(0,body.length,0);g.addGroup(body.length,windows.length,1)
+        g.setIndex(new T.BufferAttribute(packed,1))
+        g.addGroup(0,split,0);g.addGroup(split,all.length-split,1)
     }
     g.computeBoundingSphere()
     carBases.set(id,{base:g,indices:Uint16Array.from(paintIndex),shade:tone})
@@ -11948,6 +11928,7 @@ function environment(studio){
 let indoor=environment(true),outdoor=environment(false)
 scene.environment=indoor
 function binary(s,Type){
+    if(Uint8Array.fromBase64)return new Type(Uint8Array.fromBase64(s).buffer)
     let raw=atob(s),a=new Uint8Array(raw.length)
     for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i)
     return new Type(a.buffer)
@@ -13123,7 +13104,7 @@ shade(trailer,0,5.1,5.2,17,.83)
 for(let hub of trailer.userData.axles)shade(trailer,hub.position.x,hub.position.z,1.08,1.85,.89)
 const traffic=[]
 const wheelPose=new T.Object3D()
-const rollingFinish=new T.MeshStandardMaterial({vertexColors:true,metalness:.27,roughness:.425,envMapIntensity:.74})
+const rollingFinish=new T.MeshLambertMaterial({vertexColors:true})
 function cityWheels(root,id){
     const wheels=new T.InstancedMesh(unpack('cityWheel'),rollingFinish,4)
     wheels.instanceMatrix.setUsage(T.DynamicDrawUsage)
@@ -13145,15 +13126,13 @@ function spinCity(wheels,d,turn){
     wheels.instanceMatrix.needsUpdate=true
 }
 function trafficFinish(lamp,signal){
-    const surface=new T.MeshPhysicalMaterial({vertexColors:true,envMapIntensity:.74,clearcoat:1,clearcoatRoughness:.16})
+    const surface=new T.MeshLambertMaterial({vertexColors:true})
     surface.onBeforeCompile=s=>{
         s.uniforms.stopLight=lamp;s.uniforms.indicator=signal
         s.vertexShader='attribute vec4 finish;varying vec4 vTrim;varying float sideX;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n vTrim=finish;sideX=position.x;')
         s.fragmentShader='varying vec4 vTrim;varying float sideX;uniform float stopLight;uniform float indicator;\n'+s.fragmentShader
-            .replace('#include <metalnessmap_fragment>','float metalnessFactor=vTrim.x;')
-            .replace('#include <roughnessmap_fragment>','float roughnessFactor=vTrim.y;')
-            .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\n'+
-              'material.clearcoat=vTrim.z; float power=vTrim.w; if(power>0.0 && power<1.0)power*=0.42+stopLight*6.2;'+
+            .replace('#include <emissivemap_fragment>',
+              'float power=vTrim.w; if(power>0.0 && power<1.0)power*=0.42+stopLight*6.2;'+
               'if(abs(power-1.8)<.01)power=sideX*indicator>0.0?6.0:0.03;totalEmissiveRadiance=diffuseColor.rgb*power;')
     }
     return surface
@@ -14586,7 +14565,11 @@ return {
 
 const held=new Set(),touchKeys=new Map(),look={yaw:0,pitch:0,radius:14}
 let stickX=0,stickZ=0,stickId=-1,drag=null,prev=performance.now(),bobTimer=0,dirty=false
-function pressed(k){return held.has(k)||Array.from(touchKeys.values()).includes(k)}
+function pressed(k){
+    if(held.has(k))return true
+    if(touchKeys.size)for(const value of touchKeys.values())if(value===k)return true
+    return false
+}
 function releaseStick(){
     stickId=-1;stickX=stickZ=0;$('stick').style.transform=''
 }
@@ -14808,7 +14791,7 @@ function controls(){
                 if(k==='KeyD'||k==='ArrowRight')setAction('dirR')
             }
         }else if(deskGame){
-            const code={ArrowLeft:'regXM',ArrowRight:'regXP',ArrowDown:'regYP',ArrowUp:'regYM'}[k]
+            const code={ArrowLeft:'regXM',ArrowRight:'regXP',ArrowDown:'regYP',ArrowUp:'regYM',KeyA:'regXM',KeyD:'regXP',KeyS:'regYP',KeyW:'regYM'}[k]
             if(deskGame.n===2&&code)deskAction(code)
             if(interact&&deskGame.solved)deskAction('deskWin')
         }

@@ -714,8 +714,27 @@ body.foot #help{left:var(--left);transform:none}
 #options button{min-height:37px;flex:auto;padding:10px 14px;justify-content:center;font-size:15px}
 #options button:only-child{flex:0 0 auto;margin-left:auto}
 #shade.clue #modal{width:min(555px,94vw);padding:21px 25px;gap:12px}
-#shade.clue .row{padding:0 0 9px}
-#shade.clue .miniExit{border-radius:50%;width:35px;height:35px;min-height:35px;padding:7px}
+#shade.clue .deskHead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#shade.clue .deskHead h2{margin-top:4px;line-height:1.13}
+#shade.clue .miniExit{border-radius:11px;min-height:42px;padding:7px 12px;font-size:14px;gap:6px}
+#shade.clue .miniExit svg{width:18px;height:18px}
+#shade.clue #modal[data-desk="2"]{width:min(94vw,785px);gap:14px}
+#shade.clue [data-desk="2"] #evidence{display:flex;justify-content:space-between;align-items:center;gap:16px}
+#shade.clue [data-desk="2"] #evidenceBoard{min-width:0;flex:1 1 0;aspect-ratio:760/346;cursor:grab}
+#shade.clue [data-desk="2"] #evidenceBoard:active{cursor:grabbing}
+#evidenceBoard.aligned{border-color:#69e8c1;box-shadow:0 0 12px #00faca32}
+.registerPad{--size:clamp(44px,min(7.7vw,15dvh),60px);display:grid;grid-template-columns:repeat(3,var(--size));grid-auto-rows:var(--size);gap:5px}
+#modal .registerPad button{min-height:0;padding:0;border-radius:13px;border:1px solid #91e8e34d;color:#afffee;background:#1a4556;touch-action:manipulation}
+#modal .registerPad button:active{background:#297365}
+#modal .registerPad button[data-cmd="deskReset"]{grid-area:2/2;color:#bfd0de;background:#122834;border-color:#acc6cf33}
+.registerPad [data-cmd="regYM"]{grid-area:1/2}
+.registerPad [data-cmd="regXM"]{grid-area:2/1}
+.registerPad [data-cmd="regXP"]{grid-area:2/3}
+.registerPad [data-cmd="regYP"]{grid-area:3/2}
+#registerNote{font-weight:650;font-variant-numeric:tabular-nums}
+#deskResult:has(button:enabled) #registerNote{color:var(--mint)}
+#deskResult button:disabled{background:#254151;color:#b9c9d2;opacity:1}
+#shade.clue [data-desk="2"] #deskResult button{min-width:145px}
 #evidence{display:grid;gap:10px}
 #evidenceBoard{width:100%;height:auto;border-radius:9px;border:1px solid #385366;touch-action:none;cursor:crosshair}
 #deskResult,.adjust{display:flex;gap:10px;justify-content:space-between;align-items:center;font-size:15px}
@@ -764,6 +783,42 @@ body.foot #help{left:var(--left);transform:none}
 }
 #shade.cinema.developing{background:#030c13}
 #shade.cinema.developing .movieFoot{visibility:hidden}
+/* Keep puzzle controls and the return button in the same viewport on landscape screens. */
+@media(max-height:650px) and (orientation:landscape){
+ #shade.clue #modal{max-height:calc(100dvh - 14px);width:min(94vw,760px);padding:12px 16px;gap:9px 20px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.22fr);grid-template-rows:auto 1fr auto;align-items:center}
+ #shade.clue .deskHead{grid-column:1/-1}
+ #shade.clue .deskHead h2{font-size:21px}
+ #shade.clue .deskHead small{font-size:11px}
+ #shade.clue .deskHint{font-size:15px;line-height:1.32}
+ #shade.clue #evidence{min-width:0;grid-column:2;grid-row:2/4;gap:6px}
+ #shade.clue #deskResult{grid-column:1;align-self:end;flex-wrap:wrap;gap:6px;font-size:14px}
+ #shade.clue #deskResult button{min-height:41px;border-radius:11px}
+ #shade.clue #modal[data-desk="2"]{width:min(94vw,805px,224dvh);display:flex;align-items:stretch;gap:8px}
+ #shade.clue [data-desk="2"] #evidenceBoard{max-width:calc((100dvh - 171px)*2.19)}
+ #shade.clue .registerPad{--size:clamp(40px,calc((100dvh - 181px)/3),57px)}
+ #shade.clue .rotary{width:min(100%,36vw,calc(100dvh - 114px));max-width:330px}
+ #shade.clue [data-desk="2"] #deskResult{align-self:stretch}
+ #shade.clue [data-desk="2"] #evidence{justify-content:space-evenly}
+ #shade.clue .fragments{gap:5px}
+ #shade.clue #modal .fragments button{min-height:40px;padding:5px 8px;font-size:14px;gap:7px}
+ #shade.clue #modal .adjust button{min-height:36px;width:42px}
+ #shade.clue .adjust{font-size:14px;gap:5px}
+ #shade.clue [data-desk="16"] #evidenceBoard{max-width:calc((100dvh - 196px)*2.19);justify-self:center}
+}
+@media(max-height:345px) and (orientation:landscape){
+ #shade.clue #modal,#shade.clue #modal[data-desk="2"]{padding:9px 12px;gap:6px 12px}
+ #shade.clue .deskHead h2{font-size:18px;margin-top:1px}
+ #shade.clue .deskHead small{font-size:10px}
+ #shade.clue .deskHint{font-size:13px}
+ #shade.clue [data-desk="2"] #evidenceBoard{max-width:calc((100dvh - 153px)*2.19)}
+ #shade.clue .registerPad{--size:clamp(35px,calc((100dvh - 163px)/3),52px)}
+ #shade.clue .fragments b{min-width:23px;height:23px}
+ #shade.clue #modal .fragments button{min-height:35px;font-size:13px}
+}
+@media(max-width:540px) and (min-height:541px){
+ #shade.clue [data-desk="2"] #evidence{flex-direction:column}
+ #shade.clue [data-desk="2"] #evidenceBoard{flex:auto}
+}
 
 #carDial{width:181px;flex-wrap:wrap;gap:3px 6px}
 #condition{display:flex;align-items:stretch;flex-direction:column;flex-basis:100%;margin:1px -3px -3px;box-shadow:none;padding:6px 3px;border:0;border-top:1px solid #ffffff27;border-radius:4px;background:none;color:white;gap:6px;font-size:13px;font-weight:650}
@@ -812,7 +867,7 @@ body.foot #help{left:var(--left);transform:none}
 @media(max-width:740px){#toolbar #inventoryBtn{width:var(--button);padding:0}#inventoryBtn span{display:none}}
 @media(max-height:640px){#shade.checkout #modal,#shade.pack #modal{gap:9px;padding:14px}.supplyCard{grid-template-columns:67px auto;gap:7px 12px;padding:9px}.supplyName{gap:4px}.supplyHeading h2{font-size:23px}.supplyButtons button{min-height:33px}}
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=20" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=21" as="script">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -895,7 +950,7 @@ const cityAssets=Object.create(null)
  function run(file){
    return new Promise((ok,no)=>{
      const script=document.createElement('script')
-     script.src='assets/'+file+'?v=20'
+     script.src='assets/'+file+(file==='game.js'?'?v=21':'?v=20')
      script.onload=ok
      script.onerror=no
      document.body.appendChild(script)
@@ -904,10 +959,17 @@ const cityAssets=Object.create(null)
  async function asset(key){
    const response=await fetch('assets/'+key+'.bin?v=20')
    if(!response.ok)throw Error(key)
-   const buf=await response.arrayBuffer()
-   if(buf.byteLength!==sizes[key])throw Error('Размер файла '+key)
-   const unzip=new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))
-   cityAssets[key]=await new Response(unzip).json()
+   let count=0
+   const stream=response.body.pipeThrough(new TransformStream({
+     transform(chunk,controller){
+       count+=chunk.byteLength
+       if(count>sizes[key])throw Error('Размер файла '+key)
+       controller.enqueue(chunk)
+     }
+   })).pipeThrough(new DecompressionStream('gzip'))
+   const data=await new Response(stream).json()
+   if(count!==sizes[key])throw Error('Размер файла '+key)
+   cityAssets[key]=data
    if(failed)return
    loaded+=sizes[key]
    bar.value=Math.floor(96*loaded/total)
