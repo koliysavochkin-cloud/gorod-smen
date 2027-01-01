@@ -4,7 +4,7 @@
 <title>Город смен • Чужая стая</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#122630">
-<meta name="description" content="История в пяти главах, двенадцать профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
+<meta name="description" content="История в пяти главах, пятнадцать профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
 <style>:root{color-scheme:dark;--ink:#071c28;--sea:#163340;--gold:#ffbf42;--mint:#74e0bd;--muted:#bad0d8;--edge:clamp(12px,2.4vw,36px);--gap:10px;--button:48px;--top:max(env(safe-area-inset-top),var(--edge));--left:max(env(safe-area-inset-left),var(--edge));--right:max(env(safe-area-inset-right),var(--edge));--bottom:max(env(safe-area-inset-bottom),var(--edge))}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 body,html{width:100%;height:100%;margin:0;overscroll-behavior:none;overflow:hidden;color:#fafcfd;background:#0f2730;font:16px/1.26 'Segoe UI',Arial,sans-serif;touch-action:none}
@@ -409,6 +409,10 @@ body.foot #help{left:var(--left);transform:none}
 #shade.estate .options{grid-template-columns:repeat(2,minmax(0,1fr))}
 #shade.estate .options button{min-width:0;padding:5px;font-size:clamp(12px,1.66vh,15px);line-height:1.04}
 @media(max-height:490px){#shade.estate #modal{gap:6px;padding:12px}#shade.estate .options button{min-height:26px}}
+body[data-entry] :is(#hud,#toolbar,#toast),body:not([data-entry]) #skipEntry{display:none!important}
+#skipEntry{position:fixed;right:max(22px,env(safe-area-inset-right));bottom:max(21px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:12px;z-index:5;padding:10px 14px;font-size:14px;color:#fff;background:rgba(9,24,36,.74);border:1px solid #ffffff3b;border-radius:12px;cursor:pointer}
+#skipEntry kbd{font:bold 12px system-ui;border:1px solid #ffffff61;border-radius:5px;padding:1px 6px}
+@media(pointer:coarse){#skipEntry kbd{display:none}}
 
 #shade:is(.studio,.live,.parts){background:#03132193;backdrop-filter:blur(8px)}
 #shade:is(.studio,.live) #modal{width:min(970px,96vw);padding:clamp(15px,2vw,26px);gap:17px;background:#0d2431f7}
@@ -1064,7 +1068,7 @@ body.foot #help{left:var(--left);transform:none}
  #shade.phone [data-cmd=cancelCall]{display:flex}
 }
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=25" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=26" as="script">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -1128,6 +1132,7 @@ body.foot #help{left:var(--left);transform:none}
  <button id="full" title="На весь экран (F)"></button>
  <button id="pause" title="Пауза (P)"></button>
 </div>
+<button id="skipEntry" class="glass" type="button">Пропустить <kbd>E</kbd></button>
 <div id="toast" hidden></div>
 <div id="shade" hidden><section id="modal"></section></div>
 <div id="truckApp" hidden></div>
@@ -1148,7 +1153,7 @@ const cityAssets=Object.create(null)
  function run(file){
    return new Promise((ok,no)=>{
      const script=document.createElement('script')
-     script.src='assets/'+file+(file==='game.js'?'?v=25':'?v=20')
+     script.src='assets/'+file+(file==='game.js'?'?v=26':'?v=20')
      script.onload=ok
      script.onerror=no
      document.body.appendChild(script)

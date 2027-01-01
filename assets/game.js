@@ -3321,6 +3321,7 @@ function refresh(){
     show('action',!!action)
 }
 function openMenu(name,html){
+    finishEntry()
     if(overlay&&name!==overlay)dirty=true
     overlay=name;$('shade').className=name
     $('modal').innerHTML=html;uiMode();$('modal').scrollTop=0
@@ -4093,12 +4094,15 @@ function clearDynamics(){
     auto.gear=1;auto.shiftTime=auto.rev=0
 }
 function unseat(){
+    finishEntry()
     clearDynamics()
     auto.detour=null
     auto.slip=auto.bounce=auto.rise=auto.slide=auto.spin=0;auto.skid=null;auto.hand=false
     driving=false;walker.auto=false;walker.speed=0;auto.speed=0;auto.steer=0
 }
 function seat(summon){
+    finishEntry()
+    const from=!summon&&parkedCar?v3(walker.x,0,walker.z):null
     clearResponder()
     if(mode==='home')enterStreet('home')
     const id=summon?account.motor:auto.id
@@ -4116,10 +4120,12 @@ function seat(summon){
     if(!summon&&parkedCar)Object.assign(walker,parkedCar)
     else resetCar()
     parkedCar=null;viewId=0
-    closeMenu();positionCar(0);driveCamera()
+    closeMenu();positionCar(0);beginEntry(from)
+    if(!boarding)driveCamera()
     notify(matchMedia('(pointer:coarse)').matches?'Остановись, чтобы выйти из машины':'WASD · ехать   /   Пробел + поворот · дрифт   /   Q · вид сбоку   /   E · выход')
 }
 function resetCar(){
+    finishEntry()
     const p=walker
     const at=closestLane(p,a=>[-2.65,0,2.65].every(k=>{
         const x=a.x+k*sin(a.yaw),z=a.z-k*cos(a.yaw)
@@ -11699,6 +11705,160 @@ function hearth(s){
     fire.position.set(-3.23,.664,2.948);s.add(fire);s.userData.firelight=fire
 }
 
+// Door profiles in the Blender body's local frame (front is -Z), in metres.
+// Hinge, rear seam, sill, glass base, A-pillar top Z, roof, cut depth, outer X, hip height.
+const doorProfiles={
+    Sedan: [-.94,.26,.278,1.00,-.18,1.431,.518,.89,.53],
+    SUV:   [-1.03,.22,.355,1.15,-.23,1.621,.567,.96,.644],
+    Van:   [-1.81,-.518,.407,1.22,-.86,2.079,.626,.944,.777],
+    GT:    [-.93,.665,.211,.955,-.13,1.325,.538,.951,.456],
+    Vega:  [-.91,.556,.217,.745,-.081,1.058,.389,.94,.278],
+    Rally: [-.775,.814,.241,.841,-.13,1.093,.393,1.002,.289],
+    AE86:  [-.676,.545,.268,.887,-.112,1.26,.491,.826,.403],
+    R34:   [-.738,.494,.209,.916,-.13,1.301,.476,.854,.425],
+    R32:   [-.669,.527,.245,.894,-.118,1.256,.458,.835,.398],
+    R35:   [-.831,.593,.27,1.02,-.085,1.398,.486,.916,.487],
+    MarkII:[-.913,.215,.263,.968,-.134,1.331,.479,.875,.467],
+    Zonda: [-.733,.316,.242,.755,-.242,1.073,.302,.743,.281]
+}
+const doorEdge={value:new T.Vector4()},doorRoof={value:new T.Vector4()}
+let boarding=null,entryDriver
+function beginEntry(from){
+    const profile=doorProfiles[models[auto.id]?.kind]
+    if(!profile||mode!=='street'||overlay)return
+    const [front,rear,sill,belt,lead,top,cut,width,hip]=profile
+    const {o,shell}=auto.body,skin=shell.children[0],coat=skin.material
+    // Prefer the side the player came from. Check for walls before swinging out.
+    const start=from&&o.worldToLocal(from)
+    const preferred=start&&start.x>.36?1:-1
+    const open=side=>{
+        for(const z of [rear,front+.51])for(const x of [width+.5,width+1.07]){
+            const p=o.localToWorld(v3(side*x,0,z))
+            if(blockedCity(p.x,p.z,.19)||courier.driverNear(p.x,p.z))return false
+        }
+        return true
+    }
+    const side=open(preferred)||!open(-preferred)?preferred:-preferred
+    const root=group(shell),hinge=group(root,side*width,0,front)
+    doorEdge.value.set(front,rear,sill,belt)
+    doorRoof.value.set(lead,top,cut,side)
+    skin.material=courier.entryMaterials(-1)
+    const door=new T.Mesh(skin.geometry,courier.entryMaterials(1))
+    door.position.copy(hinge.position).negate()
+    hinge.add(door)
+    const span=rear-front,x=side*width*.483,z=rear-min(.27,span*.209)
+    const black=0x12161a,leather=0x292c31,inset=0x41444b
+    // Recessed trim, seat and armrest exist only while the door is open.
+    box(hinge,black,-side*.088,(belt+sill)*.5,span*.5,.087,belt-sill-.039,span-.032)
+    box(hinge,leather,-side*.138,belt-.234,span*.54,.044,.246,span*.799)
+    box(hinge,inset,-side*.176,belt-.286,span*.51,.081,.052,span*.508)
+    box(hinge,0x939aa1,-side*.159,belt-.136,span*.330,.034,.028,.139)
+    box(root,black,x*.36,(belt+sill)*.5,(front+rear)*.5,.165,belt-sill,span+.18)
+    box(root,black,x,sill-.022,front+span*.5,width*.928,.092,span+.085)
+    box(root,black,x,belt-.116,front+.045,width*.776,.261,.306)
+    box(root,leather,x,hip-.095,z-.087,.457,.139,.456)
+    box(root,leather,x,hip+.213,z+.179,.461,.545,.116,0,.172)
+    box(root,black,x,hip+.536,z+.244,.251,.164,.112,0,.142)
+    for(const k of [-1,1])box(root,inset,x+k*.19,hip+.162,z+.12,.064,.412,.086,0,.172)
+    root.traverse(n=>{n.castShadow=false})
+    const a=entryDriver??=performer(1)
+    root.add(a.o)
+    const arrive=start&&start.x*side>width&&abs(start.z-rear)<1.17
+    boarding={root,skin,coat,hinge,side,actor:a,shadow:shadow(root,0,0,1.28,.985,.036),
+        front,rear,width,belt,top,x,z,hip,span,sill,t:0,waiting:0,
+        startX:arrive?clip(abs(start.x),width+.58,width+1.28):width+1.118,
+        startZ:arrive?start.z:rear+.631}
+    document.body.setAttribute('data-entry','')
+    courier.street(0,walker);streetCast(boulevard)
+    prev=performance.now()
+}
+// Solve elbow or knee in the moving shoulder or hip frame. The pole steers the bend.
+function entryReach(a,i,point,amount,knee=null,foot=0){
+    if(amount<=0)return
+    const {b,rest}=a,goal=b[i].parent.worldToLocal(point).sub(b[i].position)
+    const r=b[i+1].position.length(),l=b[i+2].position.length(),d=clip(goal.length()-(knee?0:.062),.06,r+l-.001)
+    const axis=goal.normalize(),pole=knee||v3(i===4?.31:-.31,-1,-.28)
+    pole.addScaledVector(axis,-pole.dot(axis)).normalize()
+    const run=(r*r+d*d-l*l)/(2*d)
+    const elbow=axis.clone().multiplyScalar(run).addScaledVector(pole,Math.sqrt(max(0,r*r-run*run)))
+    const upper=new T.Quaternion().setFromUnitVectors(rest[i+1],elbow.clone().normalize())
+    const lower=new T.Quaternion().setFromUnitVectors(rest[i+2],axis.multiplyScalar(d).sub(elbow).normalize())
+    b[i].quaternion.slerp(upper,amount)
+    b[i+1].quaternion.slerp(upper.invert().multiply(lower),amount)
+    if(knee)b[i+2].quaternion.slerp(lower.invert().multiply(new T.Quaternion().setFromAxisAngle(v3(1,0,0),foot)),amount)
+}
+function poseEntry(s){
+    const {actor:a,hinge,side,t,width,front,rear,span,belt,top,hip,x,z}=s
+    const ramp=(a,b)=>{const u=clip((t-a)/(b-a),0,1);return u*u*(3-2*u)}
+    const walk=ramp(-.044,.437),pull=ramp(.36,.928),close=ramp(1.457,2.038)
+    const turn=ramp(.655,1.281),step=ramp(.81,1.569),sit=ramp(.892,1.515)
+    const lean=ramp(.177,.399)*(1-ramp(.409,.697)),duck=ramp(.789,1.18)*(1-ramp(1.325,1.741))
+    const low=clip((1.58-top)*2.1,0,1)
+    hinge.rotation.y=side*(1.042+.044*sin(pi*pull))*(pull-close)
+    const distance=mix(s.startX,width+.444,walk)+.195*pull
+    const px=mix(side*distance,x,step),pz=mix(mix(s.startZ,rear+.136,walk)+.202*pull,z,ramp(.775,1.485))
+    a.o.position.set(px,0,pz)
+    a.o.rotation.y=-side*(pi*.5+turn*pi*.5-.158*(1-walk)+.117*walk*(1-turn))
+    s.shadow.position.set(px,.036,pz);s.shadow.scale.x=1.28*(1-step)
+    perform(a,t*1.231+.193,'idle',false,-side*(.244+.348*pull)*(1-turn),.747*(1-ramp(.157,.428)),.321*lean+.187*duck)
+    const {b}=a
+    b[0].position.y=mix(b[0].position.y,hip,sit)-.035*lean-(.095+.066*low)*duck
+    b[1].rotation.x+=.347*lean+(.515+.242*low)*duck-.115*sit
+    const reach=ramp(1.21,1.53)*(1-ramp(1.686,2.006))
+    b[1].rotation.x+=reach*.253
+    b[1].rotation.y-=side*.391*reach
+    b[1].rotation.z+=side*(.248*reach-.282*duck)
+    for(const i of [4,10]){
+        const sign=i===4?1:-1,inside=sign===side
+        // Keep the outside shoe grounded while the other foot steps over the sill.
+        const enter=inside?ramp(.741,1.235):ramp(1.128,1.626)
+        const lift=sin(enter*pi),toe=inside?-.047:.269
+        const ankle=v3(mix(side*(width+.535),x-sign*.13,enter),
+            mix(.087,s.sill+.058,enter)+lift*(.145+.321*s.sill),
+            mix(rear+toe,z-.712+.145*(hip-.45),enter))
+        const pole=v3(sign*(.12+lift*.604),.126,1)
+        entryReach(a,i+3,s.root.localToWorld(ankle),ramp(.68,.923),pole,.15*lift-.13*enter)
+        const wheel=s.root.localToWorld(v3(x-sign*.154,hip+.324,Math.max(front+.115,z-.488)))
+        entryReach(a,i,wheel,ramp(inside?1.013:1.858,inside?1.482:2.188))
+    }
+    const hand=side<0?4:10
+    entryReach(a,hand,hinge.localToWorld(v3(side*.015,belt-.092,span-.156)),ramp(.066,.358)*(1-ramp(.671,1.018)))
+    entryReach(a,hand,hinge.localToWorld(v3(-side*.171,belt-.261,span*.514)),ramp(1.071,1.407)*(1-ramp(1.785,2.033)))
+    const follow=ramp(1.736,2.475),pan=ramp(0,1.62)
+    const tall=clip((top-1.6)*2,0,1)
+    const orbit=(1-follow)*(1.206-(.249-.176*tall)*pan),radius=mix(3.10+.106*pan+.448*(1-walk)+.336*tall,7.6,follow)
+    const aim=s.root.localToWorld(v3(side*mix(1.19-.593*pan,0,follow),mix(.92-.109*step+.152*tall+.076*(hip-.45),1.08,follow),mix(rear+.184-.421*step,-2.25,follow)))
+    eye.position.copy(s.root.localToWorld(v3(side*(radius*sin(orbit)+.639*(1-follow)),mix(1.574-.183*pan+.241*tall,3.18,follow),radius*cos(orbit)+rear*(1-follow))))
+    const line=eye.position.clone().sub(aim),length=line.length()
+    for(let d=.75;d<length;d+=.295){
+        const p=aim.clone().addScaledVector(line,d/length)
+        if(blockedCity(p.x,p.z,.075)){eye.position.copy(p);eye.position.y+=.57;break}
+    }
+    eye.lookAt(aim)
+}
+function finishEntry(){
+    if(!boarding)return
+    const {root,skin,coat,actor}=boarding
+    skin.material=coat;actor.o.removeFromParent();root.removeFromParent()
+    document.body.removeAttribute('data-entry')
+    boarding=null;dirty=true
+}
+function tickEntry(dt){
+    const s=boarding
+    if(!s.actor.dressed&&s.waiting<.36)s.waiting+=dt
+    else{
+        const was=s.t
+        s.t+=dt
+        if(was<.362&&s.t>=.362)tone(264,.065,.044,'triangle',0,.39)
+        if(was<2.02&&s.t>=2.02){
+            tone(136,.124,.113,'triangle',0,.41)
+            tone(278,.044,.038,'triangle',.022,.32)
+        }
+    }
+    if(s.t>=2.475){finishEntry();return}
+    poseEntry(s);useWorld(boulevard)
+}
+
 function courierModule(ui,bank,persist){
 ui.innerHTML="<style>:host{color-scheme:dark;--y:#ffcb30;--mint:#70e1c4;--red:#ff8c73;--nav:#121728;--line:#ffffff22;--glass:#10172bea;--pad:clamp(16px,3vw,52px);font:16px Arial,\"Liberation Sans\",sans-serif}\n*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:manipulation}\n:host{margin:0;overscroll-behavior:none;color:#fff;background:#10152b;overflow:hidden}\n[hidden]{display:none!important}\n#game,#hud,#menu,#load,#shade{position:fixed;inset:0;width:100%;height:100%}\n#game,#hud{touch-action:none}\nbutton{color:white;border:1px solid var(--line);font:inherit;font-weight:700;cursor:pointer;background:#192035df;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:12px;padding:12px 19px;border-radius:14px;transition:background .15s,transform .15s;white-space:nowrap;box-shadow:0 3px 4px #0709211f}\nbutton:active,.held{transform:translateY(2px);background:#414d6c}\nbutton:focus-visible{outline:3px solid white;outline-offset:3px}\nsvg{width:1.28em;height:1.28em;flex-shrink:0;display:block}\ni{font-style:normal;display:inline-flex}\n.square{font-size:18px;padding:0;width:46px;height:46px;background:#131a2bd9;border-radius:50%}\n.yellow{color:#141b2d;background:var(--y);border:0;box-shadow:0 4px 0 #de8416,0 6px 21px #100a2238;font-weight:900}\n@media (hover:hover){button:hover{background:#364061;transform:translateY(-2px)}button.yellow:hover,.floor:hover{background:#ffdf5d;color:#181d31}}\n#menu{background:url(data:,) 52% 50%/cover}\n#menu:before{content:\"\";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(6,11,30,.61),rgba(8,13,31,.32) 30%,transparent 62%),linear-gradient(0deg,#070e23a3,transparent 23%)}\n.brand,.welcome,#stats{position:absolute;left:6.8vw}\n.brand{top:6.5%;display:flex;align-items:center;gap:13px;font-weight:900;text-transform:uppercase;letter-spacing:.161em;font-size:clamp(13px,1.19vw,22px);text-shadow:0 2px 6px #0006}\n.brand i,#load i{background:var(--y);border-radius:11px;width:2.012em;height:2.012em;align-items:center;justify-content:center;transform:skewX(-9deg);color:#171a2f}\n.brand i svg{width:1.5em;height:1.5em}\n.welcome{top:50.8%;transform:translateY(-50%);width:min(42vw,85vh,810px)}\nh1{margin:0 0 min(4.5vh,47px) -1.7%;filter:drop-shadow(3px 6px 0 #10122677)}\nh1 svg{width:100%;height:auto}\n.menuButtons{display:flex;flex-direction:column;gap:clamp(10px,1.8vh,19px);width:min(67%,370px)}\n.menuButtons button{justify-content:flex-start;padding:0 11%;height:clamp(46px,7.03vh,74px);font-size:clamp(17px,1.53vw,26px);gap:.9em;background-color:#13192fd9;backdrop-filter:blur(8px);border:1px solid #ffffff45;border-radius:16px;box-shadow:0 5px 18px #0910282a}\n.menuButtons .yellow{height:clamp(52px,8.52vh,88px);font-size:clamp(18px,1.91vw,31px);border:none;background:var(--y);box-shadow:0 5px #d9831f,0 11px 22px #0f122652;margin-bottom:.6vh}\n.menuButtons button:hover{background-color:#303954}\n.menuButtons .yellow:hover{background:#ffdc60}\n.menuButtons i{color:#ffcf41}\n.menuButtons .yellow i{color:inherit}\n#stats{bottom:4.7%;background:none;border:none;padding:0;box-shadow:none;color:#eff0fa;font-size:1rem}\n#stats i{color:var(--y)}\n#tools,#corner{position:fixed;right:4.2vw;top:5.1%;display:flex;gap:10px;align-items:center}\n#cash{background:#12192bdf;min-height:46px;font-size:18px;padding:10px 19px;border-radius:30px}\n#cash i{color:var(--y)}\n#corner{right:var(--pad);top:var(--pad)}\n#load{z-index:7;display:flex;align-items:center;justify-content:center;background:#11182cf5;font-size:22px;font-weight:800;gap:15px}\n#load i{animation:pulse 1s infinite alternate}\n@keyframes pulse{to{transform:translateX(-10px) skewX(-15deg)}}\n#shade{z-index:6;background:linear-gradient(60deg,#0b0e22c2,#15193375);display:flex;justify-content:center;align-items:center;padding:clamp(10px,4vh,48px) 16px;backdrop-filter:blur(8px)}\n#panel{width:min(100%,505px);max-height:100%;overflow:auto;overscroll-behavior:contain;border-radius:26px;padding:clamp(19px,2.4vw,36px);background:#131a2d;border:1px solid #ffffff30;box-shadow:0 15px 80px #03061c66;scrollbar-color:#58627e transparent}\nheader{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}\nh2{font-size:clamp(26px,2.39vw,40px);margin:0;letter-spacing:-.043em;font-weight:900;line-height:1.05}\n#dismiss{width:39px;height:39px;min-height:39px;background:#ffffff0b}\n#content>button{width:100%;margin-top:11px;font-size:17px;white-space:normal;min-height:51px}\n#content>button:not(.yellow){background:#28334a}\n#content>button:not(.yellow):hover{background:#374360}\np{line-height:1.46;margin:10px 0}\n.muted,.tiny,small{color:#c1cada}\n.tiny,small{font-size:14px}\n.lost,.bad,.red{color:var(--red)}\n#shade.orders #panel{width:min(1055px,97vw)}\n.options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0 7px}\n.order{border:1px solid #ffffff26;display:flex;flex-direction:column;background:#202a40;border-radius:18px;overflow:hidden;min-width:0}\n.order .thumb{width:100%;aspect-ratio:2.22;object-fit:cover;display:block}\n.details{padding:18px;display:flex;flex-direction:column;flex:1}\nh3{font-size:22px;letter-spacing:-.026em;margin:0 0 6px}\n.details>button{margin-top:auto;font-size:17px}\n.details p{color:#ced6e7;font-size:15px;flex:1}\n.details aside{border-top:1px solid #ffffff29;padding-top:12px;margin:5px 0 19px;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}\n.details aside b{color:var(--mint);font-size:14px}\n.tag{color:var(--y);display:flex;align-items:center;gap:6px;font-size:14px;font-weight:800;margin-bottom:10px}\n.tag svg{width:16px;height:16px}\n.floors{display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin:22px 0}\n.floor{font-size:24px;min-height:60px;background:#2c3954}\n.here{box-shadow:inset 0 0 0 2px var(--y);color:var(--y)}\n.quote{font-size:18px;line-height:1.46}\n#shade.client{justify-content:flex-end;backdrop-filter:none;padding-right:4vw;background:linear-gradient(90deg,transparent 27%,#08152f91)}\n#shade.client #panel{width:min(46%,486px);background:#121a2cf5}\n.mood{font-weight:700;color:var(--mint)}.mood.red{color:var(--red)}\n.bill{margin:15px 0}\n.line{display:flex;gap:16px;padding:10px 0;justify-content:space-between;border-top:1px solid var(--line);align-items:center}\n.line b{white-space:nowrap}\n.total{font-size:22px;color:var(--y);font-weight:800}\n.entry{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line);padding:16px 0}\n.entry>i{color:var(--y);font-size:19px}\n.entry div{flex:1}.entry small{display:block;line-height:1.39;margin-top:3px}\n.entry button{padding:10px;font-size:15px}\n.ok{font-weight:800;color:var(--mint)}\n#hud{pointer-events:none}\n#hud button{pointer-events:auto}\n.glass,#toast,#guide{background:var(--glass);border-radius:18px;border:1px solid #ffffff29;box-shadow:0 4px 14px #1319382b}\n#mission{position:absolute;left:var(--pad);top:var(--pad);padding:15px 19px;font-size:16px}\n.row{display:flex;align-items:center;gap:8px;font-size:19px}\n.row i,#numbers i{color:var(--y)}\n#goal{margin:6px 0 12px;color:#d7e2eb}\n#numbers{display:flex;align-items:center;gap:6px;font-size:15px;font-variant-numeric:tabular-nums}\n#numbers svg{width:17px;height:17px}\n#numbers b{margin-right:8px}\n#numbers b:last-child{margin:0}\n#bonus{color:var(--mint)}\n#bonus.bad{color:var(--red)}\n#mapBox{width:clamp(135px,min(16vw,24vh),203px);position:absolute;bottom:var(--pad);right:var(--pad);padding:6px}\n#map{display:block;width:100%;border-radius:13px}\n#speed{font-size:16px;text-align:center;padding:5px 0;font-weight:800}\n#marker,#act,#guide,#toast{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}\n#marker{transform:translate(-50%,-100%);display:flex;flex-direction:column;align-items:center;filter:drop-shadow(0 3px 3px #16213981);font-size:15px;gap:3px}\n#marker i{color:var(--y);font-size:31px}\n#marker svg{fill:#151932}\n#marker b{background:var(--y);color:#121933;padding:6px 10px;border-radius:10px}\n#toast{top:24%;background:#151c32f5;padding:11px 19px;max-width:90%;text-align:center;white-space:normal;font-weight:700}\n#toast:empty{display:none}\n#act{bottom:15%;font-size:18px;min-height:53px;z-index:4}\n#act:hover{transform:translate(-50%,-2px)}\n#act:disabled{background:#282f44;color:white;box-shadow:none}\n#guide{bottom:var(--pad);padding:12px 19px;font-size:14px;word-spacing:3px}\n#touch{display:none}#touch div{position:absolute;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:10px}\n.steer{left:4%}.gas{right:4%}\n#touch button{width:clamp(62px,9vw,100px);height:clamp(62px,12vh,96px);border:2px solid #ffffff6b;background:#141d36d9;padding:5px;border-radius:22px;touch-action:none;font-size:15px}\n#touch .steer button{font-size:46px;line-height:.51;padding-bottom:11px}\n#touch #forward{background:#ffcc2bf5;color:#11152b}\n#touch button.held{background:#527490}\n#touch #forward.held{background:#ffec96}\n@media(pointer:coarse),(max-width:860px){\n #guide{display:none}#touch{display:block}\n #mapBox{bottom:auto;top:calc(var(--pad) + 56px);width:clamp(115px,20vh,170px)}\n #speed{font-size:14px;padding:2px}\n #touch button{border-radius:17px}\n #mission{padding:12px 13px;font-size:14px}\n .row{font-size:16px}#numbers{font-size:14px}\n #goal{margin:5px 0 8px}\n #act{bottom:calc(18px + clamp(62px,12vh,96px) + 12px);max-width:94%;font-size:16px}\n #toast{top:auto;bottom:41%;max-width:76%;font-size:14px}\n .square{height:41px;width:41px;min-height:41px}\n}\n@media(max-width:980px){\n .details{padding:14px}.details h3{font-size:19px}\n .options{gap:9px}\n .menuButtons{width:82%}\n #panel{padding:18px}\n}\n@media(max-width:730px),(max-aspect-ratio:4/5){\n #menu{background-position:76% 50%}\n #menu:before{background-image:linear-gradient(0deg,#0b1027 0%,#0b1027df 24%,#0c142957 49%,transparent 68%),linear-gradient(180deg,#07112d99,transparent 30%)}\n .brand{top:3.1%;left:5vw;gap:6px;max-width:41%;font-size:11px;letter-spacing:.093em}\n .brand i{flex-shrink:0;width:27px;height:29px;font-size:15px}\n #tools{top:2.6%;gap:6px;right:4%}\n #cash{font-size:14px;min-height:39px;padding:8px 12px;gap:6px}\n .welcome{top:auto;bottom:10.1%;width:min(86vw,440px);left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center}\n h1{width:min(93%,48vh);margin-left:0;margin-bottom:2vh;filter:drop-shadow(3px 4px 0 #111b33) drop-shadow(0 0 16px #11204b85)}\n .menuButtons{width:100%;display:grid;grid-template-columns:1.15fr 1fr;gap:14px 10px}\n .menuButtons button{justify-content:center;gap:6px;font-size:15px;height:48px;padding:0 6px}\n .menuButtons .yellow{grid-column:span 2;font-size:20px;height:56px}\n #stats{bottom:2.2%;font-size:15px;width:100%;left:0}\n .options{display:flex;flex-direction:column}\n .order{position:relative}\n .order .thumb{width:28%;aspect-ratio:1.41;position:absolute;right:12px;top:12px;border-radius:12px;max-width:86px}\n .details{padding:13px 15px}\n .details p{margin:8px 0 8px;max-width:100%}\n .details h3{font-size:19px}\n .details aside{margin:3px 0 12px;padding-top:8px}\n .details button{min-height:40px;padding:8px}\n .tag{font-size:13px;margin:0 0 5px}\n .order small{max-width:68%;min-height:21px;margin-bottom:5px}\n #shade.client{align-items:flex-end;justify-content:center;background:linear-gradient(0deg,#091024bd,transparent 85%);padding:10px}\n #shade.client #panel{max-height:58%;width:min(460px,100%);border-radius:19px;padding:16px}\n #shade.client h2{font-size:22px}\n #shade.client header{margin-bottom:7px}\n #content>.answer{margin-top:7px;padding:10px;min-height:42px;font-size:15px}\n .quote{font-size:16px}\n #mission{max-width:calc(100% - 134px)}\n #numbers{font-size:13px;gap:4px}#numbers b{margin-right:2px}\n #mission .row{font-size:15px}\n #goal{font-size:14px}\n #touch button{width:clamp(57px,16vw,86px);height:74px;font-size:14px}\n #touch div{gap:6px}\n #toast{bottom:29%;font-size:14px}\n #mapBox{width:min(32vw,145px);top:132px}\n}\n@media(max-height:540px) and (orientation:landscape){\n .brand{top:4%;font-size:11px}\n #tools{top:4%}\n .welcome{width:43vw;bottom:auto;top:51%;transform:translateY(-50%);left:6.8vw;align-items:flex-start}\n .menuButtons{display:flex;gap:7px;width:min(36vw,258px)}\n .menuButtons button{height:clamp(33px,10.8vh,48px);min-height:0;font-size:15px;border-radius:11px;justify-content:flex-start;padding:0 9%}\n .menuButtons .yellow{height:clamp(40px,12.7vh,54px);font-size:17px}\n h1{width:min(96%,69vh);margin:0 0 2.4vh}\n #stats{font-size:13px;left:6.8%;bottom:1.3%;width:auto;min-height:31px}\n #menu{background-position:50% 50%}\n #mapBox{top:58px;width:111px}\n #mission{padding:9px 13px}#goal{margin:3px 0 5px}\n :host{--pad:12px}\n #touch button{width:73px;height:61px}\n #act{bottom:29px;min-height:45px;padding:9px 12px;font-size:15px}\n #toast{bottom:26%;max-width:56%}\n #shade.client{justify-content:flex-end;align-items:center}\n #shade.client #panel{width:46%;max-height:100%}\n #content>.answer{font-size:15px;padding:9px;margin-top:6px;min-height:38px}\n #shade.client header{margin-bottom:6px}\n .quote{font-size:16px}\n #panel{border-radius:18px;padding:15px}\n}\n@media(min-width:861px) and (hover:hover){\n #guide{left:var(--pad);transform:none;font-size:14px;background:#11182ece;font-weight:600;max-width:38vw;white-space:normal;line-height:1.55;word-spacing:1px}\n}\n@media(max-width:355px){\n #mission{max-width:calc(100% - 113px);padding:10px 8px}\n #numbers,.row{flex-wrap:wrap}\n #mapBox{width:102px;top:102px}\n .order .thumb{width:23%}\n .details h3{font-size:17px}\n}\n:host{position:fixed;inset:0;z-index:7;background:transparent;display:block}:host([hidden]){display:none!important}.orderLinks{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.orderLinks button{flex:auto;margin:0;padding:7px;min-height:36px;font-size:14px}#game{background:transparent}</style>\n<div id=\"game\"></div>\n<main id=\"menu\">\n <div class=\"brand\"><i data-i=\"bolt\"></i> Городской курьер</div>\n <div class=\"welcome\">\n  <h1></h1>\n  <div class=\"menuButtons\">\n   <button id=\"begin\" class=\"yellow\"><i data-i=\"start\"></i>Начать смену</button>\n   <button id=\"shop\"><i data-i=\"bag\"></i>Снаряжение</button>\n   <button id=\"help\"><i data-i=\"help\"></i>Как играть</button>\n  </div>\n </div>\n <button id=\"stats\"><i data-i=\"list\"></i><span id=\"record\">История доставок</span></button>\n</main>\n<div id=\"tools\"><button id=\"cash\" aria-label=\"Баланс и покупки\"><i data-i=\"wallet\"></i><span id=\"money\"></span></button><button id=\"sound\" class=\"square\" title=\"Звук (M)\"></button><button id=\"full\" class=\"square\" title=\"Полный экран (F)\" aria-label=\"Полный экран\" data-i=\"fs\"></button></div>\n<div id=\"hud\" hidden>\n <div id=\"mission\" class=\"glass\">\n  <div class=\"row\"><i data-i=\"pin\"></i><strong id=\"address\"></strong></div>\n  <div id=\"goal\"></div>\n  <div id=\"numbers\"><i data-i=\"clock\"></i><b id=\"time\"></b><i data-i=\"box\"></i><b id=\"health\"></b><b id=\"bonus\"></b></div>\n </div>\n <div id=\"corner\"><button id=\"cam\" class=\"square\" title=\"Камера (C)\" aria-label=\"Сменить камеру\" data-i=\"camera\"></button><button id=\"pause\" class=\"square\" title=\"Пауза (P)\" aria-label=\"Пауза\" data-i=\"pause\"></button></div>\n <div id=\"mapBox\" class=\"glass\"><canvas id=\"map\" width=\"344\" height=\"344\"></canvas><div id=\"speed\"></div></div>\n <div id=\"marker\"><i data-i=\"pin\"></i><b id=\"meter\"></b></div>\n <div id=\"toast\"></div>\n <button class=\"yellow\" id=\"act\" hidden></button>\n <div id=\"guide\"></div>\n <div id=\"touch\">\n  <div class=\"steer\"><button data-move=\"left\" aria-label=\"Налево\">‹</button><button data-move=\"right\" aria-label=\"Направо\">›</button></div>\n  <div class=\"gas\"><button data-move=\"down\" id=\"reverse\">Тормоз</button><button data-move=\"up\" id=\"forward\">Газ</button></div>\n </div>\n</div>\n<div id=\"shade\" hidden><section id=\"panel\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"heading\"><header><h2 id=\"heading\"></h2><button id=\"dismiss\" class=\"square\" data-i=\"close\" aria-label=\"Закрыть\"></button></header><div id=\"content\"></div></section></div>\n<div id=\"load\" hidden><i data-i=\"bolt\"></i>Собираем заказ…</div>\n";
 const coachwork=cityAssets.cars
@@ -13152,38 +13312,75 @@ const metallicLookup=[
  [.06,.21,.6,2.4],[.16,.19,.61,.8],[.31,.18,.51,.71],[.38,.26,.38,0],[.045,.44,.085,0],[.14,.12,.43,0],[.59,.25,.27,0]]
 const currentMaterials=new Map()
 const finishes8={}
-function paintMetal(studio=false,glazed=false){
-    const key='car21-'+studio+'-'+glazed
+// During entry only, two views of the original mesh share the same local door outline.
+function paintMetal(studio=false,glazed=false,section=0){
+    const key='car26-'+studio+'-'+glazed+'-'+section
     if(finishes8[key])return finishes8[key]
-    // Diffuse paint with baked occlusion, a soft sky tint and real brake lights.
-    // No cubemap lookups or per-pixel search for reflected buildings.
+    // Sample the street sky already in memory. Keep distant traffic on the diffuse finish.
+    const cut=section?`
+        float q=clamp((vBodyPos.y-doorEdge.w)/(doorRoof.y-doorEdge.w),0.,1.);
+        float front=mix(doorEdge.x,doorRoof.x,q);
+        bool inDoor=vBodyPos.x*doorRoof.w>doorRoof.z-.08*q && vBodyPos.z>front &&
+            vBodyPos.z<doorEdge.y && vBodyPos.y>doorEdge.z && vBodyPos.y<doorRoof.y;
+        if(${section===1?'!':''}inDoor) discard;
+    `:''
+    const sheen=studio?`
+        float strip=1.-smoothstep(.028,.155,abs(abs(ray.x)-.58));
+        float bar=1.-smoothstep(.014,.093,abs(ray.z+.41));
+        vec3 glint=(vec3(.11,.119,.13)*strip+vec3(.072,.066,.059)*bar)*smoothstep(.19,.62,ray.y);
+        glint+=vec3(.025,.038,.057)*smoothstep(-.19,.47,ray.y);
+    `:`
+        vec2 uvSky=vec2(atan(ray.x,-ray.z)*.15915494+.5,asin(clamp(ray.y,-1.,1.))*.31830989+.5);
+        vec3 clouds=texture2D(paintSky,uvSky,2.4).rgb;
+        float direct=dot(ray,solarDir);
+        float spec=.066*smoothstep(.946,1.,direct)+.139*smoothstep(.994,1.,direct);
+        vec3 glint=(clouds*.095+vec3(.015,.028,.048))*smoothstep(-.085,.106,ray.y);
+        glint+=vec3(.034,.027,.02)*(1.-smoothstep(.025,.115,abs(ray.y-.082)));
+        glint+=vec3(1.,.79,.55)*spec*(1.-sunShade);
+        glint*=mix(vec3(1.),vec3(.11,.19,.33),carNight);
+    `
     const material=new T.MeshLambertMaterial({vertexColors:true,transparent:glazed,depthWrite:!glazed,side:T.DoubleSide,forceSinglePass:true})
     material.customProgramCacheKey=()=>key
     material.onBeforeCompile=shader=>{
-        if(!studio)shader.uniforms.streetField=streetLightField
+        if(section)Object.assign(shader.uniforms,{doorEdge,doorRoof})
+        if(!studio)Object.assign(shader.uniforms,{
+            streetField:streetLightField,paintSky:{value:districtMap('skydome')},
+            solarDir:{value:sunVector},carNight:boulevard?.userData.dome?.material.uniforms.midnight||{value:0}
+        })
         shader.uniforms.vehiclePose=carImage
         shader.uniforms.stopping=stopLamp
         const varying='varying vec4 vTrim;varying vec3 vBodyPos,vLocation;\n'
         shader.vertexShader='attribute vec4 finish;'+varying+shader.vertexShader.replace('#include <begin_vertex>',
             '#include <begin_vertex>\n vTrim=finish; vBodyPos=position;vLocation=(modelMatrix*vec4(position,1.)).xyz;')
-        shader.fragmentShader='uniform sampler2D streetField;uniform vec4 vehiclePose;uniform float stopping;\n'+varying+
+        shader.fragmentShader='uniform vec4 doorEdge,doorRoof;uniform sampler2D paintSky;uniform vec3 solarDir;uniform float carNight;uniform sampler2D streetField;uniform vec4 vehiclePose;uniform float stopping;\n'+varying+
           shader.fragmentShader.replace('#include <opaque_fragment>',`
+            ${cut}
             vec3 upNormal=inverseTransformDirection(normal,viewMatrix);
             float sky=smoothstep(-.52,.91,upNormal.y);
+            vec3 toViewer=normalize(cameraPosition-vLocation);
+            float angle=1.-clamp(abs(dot(toViewer,upNormal)),0.,1.);
+            float panel=${glazed?'1.':'smoothstep(.72,.86,vTrim.z)'};
+            ${studio?'':`
+            vec2 shadowPos=vLocation.xz+vLocation.y*vec2(-.196,1.)*3.86;
+            float sunShade=texture2D(streetField,(shadowPos+vec2(683.,714.))/vec2(1024.,1280.)).g;
+            `}
+            vec3 varnish=vec3(0.);
+            float amount=panel*(1.-smoothstep(27.,62.,length(vViewPosition)));
+            if(amount>.001){
+                vec3 ray=reflect(-toViewer,upNormal);
+                ${sheen}
+                varnish=glint*amount*(.54+.71*angle*angle);
+            }
             ${glazed?`
-            float angle=1.-abs(dot(normalize(cameraPosition-vLocation),upNormal));
             vec3 tint=mix(vec3(.012,.029,.045),vec3(.058,.102,.136),sky);
-            outgoingLight=mix(tint,vec3(.09,.144,.171),.57*angle*angle)+.054*outgoingLight;
+            outgoingLight=mix(tint,vec3(.09,.144,.171),.57*angle*angle)+.054*outgoingLight+.79*varnish;
             diffuseColor.a*=.832+.106*angle;
             `:`
-            float panel=smoothstep(.72,.86,vTrim.z);
             float height=smoothstep(.14,1.08,vBodyPos.y);
             vec3 lit=outgoingLight*mix(.92,.74+.16*height+.055*sky,panel);
             lit+=diffuseColor.rgb*(.034+.18*panel)*sky;
             lit+=vec3(.019,.026,.034)*sky*(vTrim.x+.47*panel);
             ${studio?'':`
-            vec2 shadowPos=vLocation.xz+vLocation.y*vec2(-.196,1.)*3.86;
-            float sunShade=texture2D(streetField,(shadowPos+vec2(683.,714.))/vec2(1024.,1280.)).g;
             lit*=mix(vec3(1.021,1.019,.997),vec3(.698,.782,.899),sunShade);
             `}
             float lightGain=1.12;
@@ -13192,7 +13389,7 @@ function paintMetal(studio=false,glazed=false){
                 lightGain=.52+braking*4.9;
                 lit+=braking*vec3(.46,.064,.022);
             }
-            lit+=vTrim.w*diffuseColor.rgb*lightGain;
+            lit+=vTrim.w*diffuseColor.rgb*lightGain+varnish;
             outgoingLight=lit/(1.+max(vec3(0.),lit-.68)*.83);
             `}
             #include <opaque_fragment>
@@ -14079,6 +14276,7 @@ return {
   frame:tick,
   city(){if(!world)makeCity();world.userData.half=[611,652];return world},
   sedan,
+  entryMaterials(section){return [paintMetal(false,false,section),paintMetal(false,true,section)]},
   recoat(car,m){car.shell.children[0].geometry=detailedCart(m.kind,m.color)},
   marketView(v){for(const a of drivers)if(Math.abs(a.o.position.x-v.x)<9&&Math.abs(a.o.position.z-v.z)<11)a.o.visible=false},
   collide(p,x,z,yaw,w,d,speed,dt,mass){return trafficContact(drivers,p,x,z,yaw,w,d,speed,dt,mass)},
@@ -16852,6 +17050,7 @@ function parkTrain(){
     account.railPark=record;save();backCity('rail');notify('Рейс сохранён · продолжить можно в депо')
 }
 function actionKey(){
+    if(boarding)return finishEntry()
     if(overlay)return
     if(driving){autoAction();return}
     if(mode==='rail'){
@@ -17010,6 +17209,10 @@ function controls(){
         wake()
         if(duty){shiftKey(e);return}
         const interact=['Enter','Space','KeyE'].includes(k)
+        if(boarding&&(interact||keys[k]||['KeyI','KeyJ','KeyL','KeyG','KeyP','Escape','KeyQ','KeyR','KeyC'].includes(k))){
+            finishEntry()
+            if(interact){e.preventDefault();return}
+        }
         if(interact&&(conversation||film||raid||field||deskGame))e.preventDefault()
         if(conversation){
             if(/^Digit[12]$/.test(k))advanceExchange(+k.at(-1)-1)
@@ -17064,6 +17267,7 @@ function controls(){
         const cmd=e.target.closest('button')?.dataset.cmd
         if(cmd)commands(cmd)
     }
+    $('skipEntry').onclick=finishEntry
     $('inventoryBtn').onclick=inventoryToggle
     $('condition').onclick=repairShortcut
     $('shop').onclick=()=>storeMenu();$('pause').onclick=pause;$('cam').onclick=camToggle;$('action').onclick=actionKey
@@ -17115,6 +17319,13 @@ function tick(t){
     }
     const dt=clip((t-prev)*.001,0,.166)
     prev=t;elapsed+=dt
+    if(boarding){
+        if(overlay||!driving||mode!=='street'||pressed('up')||pressed('down'))finishEntry()
+        else{
+            tickEntry(dt)
+            if(boarding){requestAnimationFrame(tick);return}
+        }
+    }
     if(!overlay){
         const riding=mode==='rail'
         let left=riding&&run.fast?dt*4:dt
