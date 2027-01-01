@@ -4,7 +4,7 @@
 <title>Город смен • Чужая стая</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#122630">
-<meta name="description" content="История в пяти главах, пятнадцать профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
+<meta name="description" content="История в пяти главах, шестнадцать профессий, свои автомобили и квартиры. Исследуй город, работай курьером, дальнобойщиком и машинистом или выбирай свободную поездку.">
 <style>:root{color-scheme:dark;--ink:#071c28;--sea:#163340;--gold:#ffbf42;--mint:#74e0bd;--muted:#bad0d8;--edge:clamp(12px,2.4vw,36px);--gap:10px;--button:48px;--top:max(env(safe-area-inset-top),var(--edge));--left:max(env(safe-area-inset-left),var(--edge));--right:max(env(safe-area-inset-right),var(--edge));--bottom:max(env(safe-area-inset-bottom),var(--edge))}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 body,html{width:100%;height:100%;margin:0;overscroll-behavior:none;overflow:hidden;color:#fafcfd;background:#0f2730;font:16px/1.26 'Segoe UI',Arial,sans-serif;touch-action:none}
@@ -1067,8 +1067,130 @@ body[data-entry] :is(#hud,#toolbar,#toast),body:not([data-entry]) #skipEntry{dis
  #shade.phone .phNote{display:none}
  #shade.phone [data-cmd=cancelCall]{display:flex}
 }
+
+/* A relay board. Rows stay in the same position while moving between districts. */
+#relay{position:absolute;inset:0;pointer-events:auto;display:grid;place-items:center;overflow:auto;touch-action:pan-y;
+    padding:clamp(8px,2.4vh,24px);background:radial-gradient(ellipse at 42% 0,#1d4152f5,#061019fb 82%),#0a1c2a;
+    --e:clamp(9px,2.1vh,20px);--band:#5de7c6;--rail:#6588974a;--grey:#9ab7c5;font-size:clamp(14px,2.09vh,18px);font-variant-numeric:tabular-nums}
+.relayDesk{width:min(94vw,880px);padding:var(--e) calc(1.37 * var(--e));border:1px solid #446275;
+    border-radius:21px;background:linear-gradient(133deg,#142e40,#0e2131 68%);box-shadow:0 24px 70px #0005}
+#relay button{min-height:0;border-radius:9px;box-shadow:none;background:#203c50;font-size:1em;touch-action:manipulation}
+#relay button:hover{border-color:var(--band)}
+.relayTop,.relayBrand,.gridBottom,.gridSwitch,.gridSupply b,.gridName{display:flex;align-items:center}
+.relayTop{gap:1.45em;padding-bottom:var(--e)}
+.relayBrand{gap:9px;font-weight:800;font-size:1.31em;letter-spacing:-.03em}
+.relayBrand svg{width:1.45em;height:1.45em;stroke:var(--band);stroke-width:1.5;stroke-linecap:round;fill:none}
+.relayTop small{font-size:.77em;color:var(--band);letter-spacing:.11em}
+.relayErrors{font-size:.86em;color:var(--grey);margin-left:auto}
+#gridClock{font:700 1.53em/1 monospace;color:#fff4ce;letter-spacing:-.055em}
+#gridClock.urgent,.gridBottom .alarm{color:#ffac98}
+#relay .relayTop button{width:2.33em;height:2.33em;padding:0}
+.relaySteps,.gridMeters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.66em}
+.relaySteps>div{color:var(--grey);font-size:.89em;font-weight:700;line-height:2.5;border-top:3px solid var(--rail)}
+.relaySteps>.on{border-color:var(--gold);color:var(--gold)}
+.relaySteps>.done{border-color:var(--band);color:var(--band)}
+.relayDesk p{margin:.4em 0 var(--e);line-height:1.3;font-weight:600}
+.gridSupply{background:#071723a1;padding:.665em .82em;border-radius:10px;--g:#81bbff}
+.gridSupply b{justify-content:space-between;color:var(--g)}
+.gridSupply b span{font-size:.92em;color:#e3f0f3!important}
+.gridSupply.over{--g:#ff947a}
+.gridSupply.over b span{color:var(--g)!important}
+.gridSupply.exact{--g:var(--band)}
+.gridSupply i,.ecuMeter i{margin-top:.53em;display:block;height:6px;border-radius:6px;background:#325063;overflow:hidden}
+.gridSupply em,.ecuMeter em{display:block;height:100%;background:var(--g);transition:width .18s}
+#relay .gridLine{width:100%;display:grid;grid-template-columns:1.4fr .7fr 1.06fr;gap:.45em;align-items:center;justify-items:center;
+    padding:.3em .78em;border:1px solid transparent;border-bottom-color:var(--rail);background:transparent;border-radius:0}
+#relay .diag{grid-template-columns:1.4fr .7fr .7fr;padding:.76em .78em}
+#relay .gridHead{font-size:.8em;color:var(--grey);text-transform:uppercase;letter-spacing:.12em;padding:1.04em .98em .64em}
+.gridHead b:first-child,.gridName{justify-self:start}
+#relay .gridName{color:white;font-size:1em;gap:.78em;font-weight:600}
+.gridName i{font:normal .78em/1 monospace;color:#8daebf}
+#relay .gridLine.focus{border-color:#5de7c6a1;border-radius:10px;background:#2c796d33}
+#relay .focus .gridName i{color:var(--band)}
+#relay .gridSwitch{gap:.42em;width:100%}
+#relay .gridSwitch button{width:33%;height:clamp(28px,4.6vh,42px);padding:0 5px}
+#relay .gridSwitch [aria-pressed=true]{color:#102d32;background:var(--band);border-color:var(--band)}
+.gridBottom{gap:.8em;padding-top:var(--e)}
+.gridBottom>div{font-size:.87em;margin-right:auto;color:var(--grey)}
+#relay .gridBottom button{padding:0 1.16em;height:2.75em;flex-shrink:0;font-size:.94em}
+#relay .gridBottom .yellow{background:#ffcb6b;color:#142332}
+#relay .gridBottom kbd{color:#112334;border-color:#102c4380}
+.gridSync{display:grid;text-align:center;gap:var(--e);padding-top:var(--e)}
+.gridSky{width:100%;height:clamp(76px,17vh,164px);border-bottom:1px solid #56748a}
+.gridSync strong{font-size:1.29em}
+.gridTrack{margin:0 1em var(--e);height:2.1em;background:repeating-linear-gradient(90deg,#ffffff18 0 2px,transparent 2px 5%),#30475c;border-radius:9px;position:relative}
+.gridTrack i{position:absolute;inset:0 auto 0;background:#46dbab9c;border-inline:2px solid #72fad5}
+#gridNeedle{position:absolute;top:-.32em;bottom:-.32em;width:5px;background:white;transform:translateX(-50%);box-shadow:0 0 13px #fff9;border-radius:4px}
+time[data-grid-time]{font-variant-numeric:tabular-nums;color:#ffcc72}
+time[data-grid-time=short]:not(:empty){display:inline-block;margin-left:6px;font-size:.83em}
+#modal .apps time[data-grid-time=short]:not(:empty){display:block;font-size:.92em;margin:1px 0}
+#shade.dealer .ecuShop{min-height:36px;border-color:#62d8c870;background:#18444d;color:#8cf0d8;font-size:14px}
+.ecuSelect{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#shade.dealer .ecuSelect button{padding:0 4px;min-height:38px;font-size:14px}
+.ecuSelect button:last-child{grid-column:span 2}
+.ecuDetails{padding:14px;background:#051b27;border-radius:12px}
+.ecuDetails>strong{font-size:1.17em}
+#shade.dealer .ecuDetails p{margin:7px 0 13px;color:#c4dbe2}
+.ecuDetails small{font-size:10px;letter-spacing:.05em;color:#95acb5}
+.ecuMeter{display:grid;grid-template-columns:1.4fr 1.36fr .66fr;align-items:center;gap:8px;font-size:13px;margin:9px 0}
+.ecuMeter b{text-align:right;font-variant-numeric:tabular-nums;color:#7fe6cc}
+.ecuMeter i{margin:0;--g:#70dbbd}
+@media(max-height:620px){
+    #relay{font-size:13px;--e:7px;padding:4px}
+    .relayDesk{width:min(97vw,750px);padding:7px 12px}
+    .relayTop{padding-bottom:5px}
+    #relay .gridLine{padding-block:2px}
+    #relay .diag{padding-block:6px}
+    #relay .gridHead{padding-block:4px}
+    .gridSupply{padding:4px 8px}
+    .gridSupply i{height:4px;margin-top:3px}
+    .relayDesk p{margin:3px 0 5px}
+    #relay .gridSwitch button{height:25px}
+    .relaySteps>div{line-height:1.8}
+    #relay .gridBottom button{height:2.24em}
+    .ecuDetails{padding:8px}
+}
+@media(max-height:418px){
+    .relaySteps>div:not(.on){display:none}
+    .relaySteps{display:block}
+    .relaySteps>div{line-height:1.55;border-top-width:1px}
+    #relay .gridSwitch button{height:22px}
+    #relay .gridLine{padding-block:1px}
+    #relay .diag{padding-block:5px}
+    #relay .gridHead{padding-block:3px}
+    .relayDesk{padding-block:4px}
+    #relay .relayTop button{height:1.8em}
+    .gridBottom{padding-top:4px}
+}
+@media(max-width:600px){
+    #relay{font-size:12px;padding:4px}
+    .relayTop{gap:7px}
+    .relayBrand{font-size:1em}
+    .relayBrand svg{display:none}
+    #relay .gridLine{padding-inline:3px;grid-template-columns:1fr .65fr .94fr}
+    #relay .gridName{gap:4px}
+    .gridSupply b{flex-direction:column}
+    .gridName i{display:none}
+    .gridBottom{flex-wrap:wrap}
+}
+#shade.dealer .ecuSelect button[aria-pressed=true]{color:#a5fff0;border-color:#51d0b8;background:#1a544f}
+.ecuFooter{display:grid;gap:8px}
+@media(max-height:575px){
+    #shade.dealer #modal:has(.ecuSelect){gap:5px;padding:9px 12px;width:min(460px,48vw)}
+    #shade.dealer #modal:has(.ecuSelect) h1{font-size:21px}
+    #shade.dealer #modal:has(.ecuSelect) p{font-size:12px;line-height:1.26;margin:3px 0}
+    #shade.dealer .ecuSelect{grid-template-columns:repeat(6,1fr);gap:4px}
+    #shade.dealer .ecuSelect button{grid-column:span 2}
+    #shade.dealer .ecuSelect button:nth-child(n+4){grid-column:span 3}
+    #shade.dealer .ecuDetails{padding:7px 10px}
+    #shade.dealer .ecuDetails>strong{font-size:14px}
+    #shade.dealer .ecuMeter{margin:4px 0;font-size:12px}
+    .ecuDetails small{font-size:9px}
+    .ecuFooter{grid-template-columns:1.4fr 1fr;gap:5px}
+    #shade.dealer .ecuFooter button{padding:2px 3px}
+}
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/home.bin?v=27" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="assets/three.js?v=20" as="script" fetchpriority="high"><link rel="preload" href="assets/game.js?v=27" as="script" fetchpriority="high">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/home.bin?v=27" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="assets/three.js?v=20" as="script" fetchpriority="high"><link rel="preload" href="assets/game.js?v=28" as="script" fetchpriority="high">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
@@ -1325,7 +1447,7 @@ window.cityBoot=(()=>{
     panel.oncancel=e=>{e.preventDefault();cancel()}
     el('assetCancel').onclick=cancel
     el('assetRetry').onclick=()=>{if(request){request.failed=false;wait(request)}}
-    const local=new Set(('resume back day pause controls shop career map jobMap mapBack openStore inventory fitKit fitMed reqBook leisure story studio kit testSound closeStudio').split(' '))
+    const local=new Set(('duty-grid resume back day pause controls shop career map jobMap mapBack openStore inventory fitKit fitMed reqBook leisure story studio kit testSound closeStudio').split(' '))
     function command(code){
         if(local.has(code)||/^(category[0-4]|select-|cat[013]$|look\d|buy\d|equip\d|part|theme\d)/.test(code))return false
         const key=code==='cat2'?'rail':code==='goLive'?'dialogue':'city'
@@ -1348,7 +1470,7 @@ window.cityBoot=(()=>{
             performance.mark('gorod-start')
             bar.removeAttribute('value')
             await Promise.all([script('three.js?v=20'),get('home')])
-            await script('game.js?v=27')
+            await script('game.js?v=28')
             if(!el('load').hidden)throw Error('Проверь поддержку WebGL и аппаратное ускорение браузера.')
             performance.mark('gorod-home')
             const results=await Promise.allSettled(keys.map(get))

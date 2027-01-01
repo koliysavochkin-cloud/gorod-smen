@@ -3732,7 +3732,7 @@ function guideStreet(){
     text('where',rankInfo()+'   /   День '+(account.days+1))
     text('time',timeText(360+minute))
     text('next',a?a.place:'Выбери работу на карте')
-    text('part',a?(nearby?a.name:(a.v?'До встречи  ·  ':'До входа  ·  ')+round(dist(a,walker))+' м'):'15 профессий   /   G · Карта города')
+    text('part',a?(nearby?a.name:(a.v?'До встречи  ·  ':'До входа  ·  ')+round(dist(a,walker))+' м'):'16 профессий   /   G · Карта города')
     show('pin',false)
     callIndicator()
     // Only sort the few pins in range. The selected destination always comes first.
@@ -3935,7 +3935,7 @@ function dealer(i=account.motor>=6?account.motor:6,ask=false){
     openMenu('dealer','<small>Автосалон　/　'+rub(account.cash)+'</small>'+
         (ask?'':tabs+'<div class="options">'+choices+'</div>')+
         '<h1>'+m.title+'</h1>'+modelCredit(i)+'<div class="tour">'+row(m.sub,price,'earned')+row('Макс. скорость',m.cap+' км/ч')+'</div>'+
-        (ask?'':(first?'<div class="tuneNote">Тюнинг включён</div>':'')+'<p>'+m.text+'</p><div class="paints">'+palette+'</div>')+tail+
+        (ask?'':btn('ecuShop',icon('mechanic')+' Техцентр · '+(account.garage[i]?firmware(i).name:'Прошивки')+' ›','ecuShop')+'<p>'+m.text+'</p><div class="paints">'+palette+'</div>')+tail+
         (ask?btn('auto'+i,'Отмена'):'<div class="salonLinks">'+btn('ownDealer',deeds.motors?'Моя касса':'Бизнес автосалона','showTrade')+btn('leaveSalon','Назад')+'</div>'))
 }
 let roomView=0
@@ -4058,6 +4058,7 @@ function leisureCommands(code){
     if(code==='leisure')leisureMenu()
     else if(code==='driveCar')seat(true)
     else if(code==='salon')dealer(account.motor>=6?account.motor:6)
+    else if(code.startsWith('ecu')&&overlay==='dealer'&&!confirmed)firmwareCommand(code)
     else if(code==='realty')realtor()
     else if(code==='lookHome'&&overlay==='estate'){
         roomView=(roomView+1)%3
@@ -4188,8 +4189,9 @@ function autoStep(dt){
     const p=walker,m=motorSpec(),v=auto.speed,gas=pressed('up'),braking=pressed('down')
     const steer=Number(pressed('east')||pressed('right'))-Number(pressed('west')||pressed('left'))
     const passenger=auto.id>=0&&auto.id<BUS_ID
+    const tune=passenger?m.tune:null
     const response=passenger?(auto.steer*steer<0?10.6:steer?6.6-2.7*min(1,abs(v)/29):8.8):(steer?5.8:9.55)
-    auto.steer=mix(auto.steer,steer,1-exp(-dt*response))
+    auto.steer=mix(auto.steer,steer,1-exp(-dt*response*(tune?.steering??1)))
     // Grip and low-gear torque are separate from the top speed of the car.
     const awd=m.kind==='R34'||m.kind==='R32'||m.kind==='R35'
     const traction=awd?11.8:m.kind==='Zonda'||m.kind==='Vega'?10.5:9.1
@@ -4205,13 +4207,15 @@ function autoStep(dt){
     if(!braking||!passenger||gas)auto.reversePause=0
     else auto.reversePause=max(0,(auto.reversePause||0)-dt)
     const hand=auto.hand=passenger&&pressed('emergency')
-    const loose=hand&&!braking&&v>4.5&&(steer!==0||abs(auto.slip||0)>.045)
+    const release=tune?.drift?3.2:4.5
+    const loose=hand&&!braking&&v>release&&(steer!==0||abs(auto.slip||0)>.045)
+    const carry=tune?.drift&&!hand&&!braking&&gas&&v>6&&steer*auto.slip>.105
     const halt=pressed('emergency')||braking&&v>0||gas&&v<0||auto.reversePause>0
     let speed,brakingDistance
     if(loose){
         // Locked rear wheels lose grip. Throttle carries the car through a bend.
-        auto.acc=mix(auto.acc,gas?min(7,m.acc*.7):0,1-exp(-dt*9))
-        speed=max(0,v+dt*(auto.acc-4.9-.077*v))
+        auto.acc=mix(auto.acc,gas?min(7,m.acc*.7*(tune?.torque??1)):0,1-exp(-dt*9))
+        speed=max(0,v+dt*(auto.acc-(tune?.drift?3.3:4.9)-.077*v))
     }else if(halt){
         const hard=pressed('emergency')
         const brakeForce=hard?max(13.5,(m.brakes||0)*1.28):(m.brakes||8.43)
@@ -4228,10 +4232,10 @@ function autoStep(dt){
         if(passenger&&v>0&&speed===0&&braking)auto.reversePause=.36
         auto.acc=0
     }else if(passenger&&gas){
-        const shift=1-.42*sin(Math.PI*(auto.shiftTime/.16))
-        const force=min(traction,m.acc*(1+.09*sin(Math.PI*auto.rev)))*shift
+        const shift=1-(tune?.shift??.42)*sin(Math.PI*(auto.shiftTime/.16))
+        const force=min(traction,m.acc*(1+.09*sin(Math.PI*auto.rev)))*shift*(tune?.torque??1)
         const rise=auto.id===2?4.7:awd?8.8:6.7
-        const old=max(0,auto.acc),s=exp(-dt*(force<old?17:rise))
+        const old=max(0,auto.acc),s=exp(-dt*(force<old?17:rise*(tune?.response??1)))
         auto.acc=mix(force,old,s)
         speed=min(m.cap/3.6,v+dt*.5*(auto.acc+old)*max(0,1-(v*3.6/m.cap)**2))
     }else if(gas||braking){
@@ -4248,12 +4252,12 @@ function autoStep(dt){
     chassisStep(dt)
     // The front wheels turn first. The chassis then follows, with limited lateral grip.
     const wheelRate=Math.tan(a)*speed/m.turn
-    const limit=(awd?16.8:auto.id<3?13.5:15.6)/max(1,abs(speed))
+    const limit=(awd?16.8:auto.id<3?13.5:15.6)*(tune?.grip??1)/max(1,abs(speed))
     const rate=clip(wheelRate,-limit,limit)
     auto.yawRate=!passenger?wheelRate:abs(speed)<.12?0:mix(auto.yawRate||0,rate,1-exp(-dt*(loose?14:10.2)))
-    const targetSlip=loose?.71*auto.steer*clip((v-4.5)/7,0,1):0
+    const targetSlip=loose?(tune?.slide??.71)*auto.steer*clip((v-release)/7,0,1):carry?.49*auto.steer:0
     const prevSlip=auto.slip||0,counter=steer*prevSlip<0
-    auto.slip=mix(prevSlip,targetSlip,1-exp(-dt*(counter?8.6:loose?6.2:4.7)))
+    auto.slip=mix(prevSlip,targetSlip,1-exp(-dt*(counter?8.6:loose?6.2:carry?3.3:4.7)))
     if(speed<1||abs(auto.slip)<.001)auto.slip=0
     // A sliding tail rotates around the current path instead of pushing the car
     // in the opposite direction at turn-in. Grip returns progressively on release.
@@ -4378,7 +4382,7 @@ function carInfo(){
     show('skidInfo',auto.hand||drift>.12)
     text('skidInfo',drift>.12?'ЗАНОС　'+round(drift*180/pi)+'°':'РУЧНИК')
     text('carSpeed',round(abs(auto.speed)*3.6));text('gear',stopped?'P':auto.speed<0?'R':'D')
-    text('next',goal?goal.name+' · '+round(dist(p,goal))+' м':motorSpec().title+'　·　'+km(account.weekend.meters))
+    text('next',goal?goal.name+' · '+round(dist(p,goal))+' м':motorSpec().title+(motorSpec().tune?' · '+motorSpec().tune.name:'')+'　·　'+km(account.weekend.meters))
     const d=goal?dist(p,goal):Infinity
     let subtitle=task?task.id===1?'До премии · '+max(0,ceil(110-task.seconds))+' с':d<=8.3?'Остановись у метки':'Остановись в отмеченной зоне':goal?d<17?'Ты на месте · припаркуйся':'Следуй по линии на карте':'Задания в телефоне · L'
     if(task?.request!=null){
@@ -4543,10 +4547,10 @@ function mapMenu(){
     if(!contact&&(!spot(mapPick)||spot(mapPick).inactive))mapPick='home'
     const a=contact||spot(mapPick),cat=category(a)
     const tabs=mapGroups.map((title,i)=>btn('category'+i,title,cat===i?'chosen':'')).join('')
-    const marks=spots.filter(q=>!q.inactive&&category(q)===cat).map((q,i)=>btn('select-'+q.id,'<em>'+(i+1)+'</em>'+q.name+((q===footMission()||canWork(q.id))?'':'<span class="rankLock">Ур. '+rankNeeds[q.id]+'</span>'),q===a?'location selected':'location')
+    const marks=spots.filter(q=>!q.inactive&&category(q)===cat).map((q,i)=>btn('select-'+q.id,'<em>'+(i+1)+'</em>'+q.name+(q.id==='grid'?gridTimeTag(true):'')+((q===footMission()||canWork(q.id))?'':'<span class="rankLock">Ур. '+rankNeeds[q.id]+'</span>'),q===a?'location selected':'location')
       .replace('<button ','<button style="--pin:'+q.color+'" ')).join('')
     const work=Object.hasOwn(account.shifts,a.id)
-    const stat=a===footMission()?'Сюжет · '+currentLine():a.estate!=null&&account.estate[a.estate]?'В собственности':a.index!=null&&deeds[holdings[a.index].key]?'В собственности':(a!==footMission()&&!canWork(a.id))?'Откроется на уровне '+rankNeeds[a.id]:a.id==='taxi'?'Поездки · '+cabLog.trips+'　Рейтинг · '+taxiRank()+' ★':work?'Смены · '+account.shifts[a.id]+'　Доход · '+rub(account.income[a.id]):a.pay
+    const stat=a.id==='grid'&&canWork('grid')?'От 100 000 ₽ · '+gridTimeTag()+' · Смены '+account.shifts.grid:a===footMission()?'Сюжет · '+currentLine():a.estate!=null&&account.estate[a.estate]?'В собственности':a.index!=null&&deeds[holdings[a.index].key]?'В собственности':(a!==footMission()&&!canWork(a.id))?'Откроется на уровне '+rankNeeds[a.id]:a.id==='taxi'?'Поездки · '+cabLog.trips+'　Рейтинг · '+taxiRank()+' ★':work?'Смены · '+account.shifts[a.id]+'　Доход · '+rub(account.income[a.id]):a.pay
     const stamps=spots.slice(0,3).map(q=>'<i style="--pin:'+q.color+'" class="'+(account.stamps.includes(q.id)?'complete':'')+'" title="'+q.name+'">'+icon(q.icon)+'</i>').join('')
     const buttons=contact?btn('reqPath'+a.v.id,'К прохожему','yellow')+btn('side','Все просьбы'):task?btn('side','Мой заказ','yellow')+btn('mapBack','Вернуться'):(a!==footMission()&&!canWork(a.id))?btn('career','Как открыть работу','yellow'):driving?btn('navigate-'+a.id,'Маршрут на машине','yellow')+btn('mapBack','Назад'):
         a.drive?btn('walk-'+a.id,'Идти пешком')+btn('drive-'+a.id,'За руль','yellow'):a.id==='south'?btn('walk-south','Идти пешком')+btn('ringDrive','За руль','yellow'):a.id==='home'&&mode==='home'?btn('mapBack','Вернуться')+btn('openStore','Магазин','yellow'):btn('walk-'+a.id,'Идти пешком')+btn('go-'+a.id,'Ко входу '+icon('arrow'),'yellow')
@@ -4741,15 +4745,16 @@ const kitCost=750,kitLimit=3
 account.repairKits=clip(Number.isInteger(account.repairKits)?account.repairKits:0,0,kitLimit)
 function carHP(i=auto.id){return task?.loan&&i===auto.id?100:models[i]?account.condition[models[i].kind]:100}
 function wearCar(impact,factor){
-    if(task?.loan||!models[auto.id]||impact<2.35||!Number.isFinite(impact))return
-    const before=carHP(),loss=max(1,round((impact*.49+impact*impact*.012)*factor))
+    if(task?.loan||!models[auto.id]||impact<3.6||!Number.isFinite(impact))return
+    const before=carHP(),loss=round((impact*.49+impact*impact*.012)*factor*.6)
     // Multiple props or consecutive contact substeps can be the same blow. Charge only its strongest part.
     const extra=max(0,loss-(auto.contactWindow>0?auto.contactLoss:0))
     if(!extra)return
     if(!(auto.contactWindow>0))auto.contactWindow=.38
     auto.contactLoss=loss
     const hp=account.condition[models[auto.id].kind]=max(0,before-extra)
-    const injury=min(account.driverHP-1,max(0,round((loss-10)*.64)-max(0,round((loss-extra-10)*.64))))
+    // Account for only the new part of a stronger impact within the same contact.
+    const injury=min(account.driverHP-1,round(max(0,loss-6)*.52)-round(max(0,loss-extra-6)*.52))
     if(injury>0){
         account.driverHP-=injury
         packHud()
@@ -6579,8 +6584,8 @@ function reflectExterior(m,kind='glass'){
     return m
 }
 
-const rankNeeds={courier:1,pizza:1,taxi:2,mechanic:2,bus:3,computer:3,fire:4,power:4,rail:5,signal:5,police:6,crane:7,lift:8,drone:9,truck:10}
-const xpValues={courier:100,pizza:100,computer:110,signal:125,mechanic:105,power:115,taxi:55,bus:95,fire:115,police:125,crane:130,lift:135,drone:110,rail:140,truck:160,side:65,stream:45}
+const rankNeeds={courier:1,pizza:1,taxi:2,mechanic:2,bus:3,computer:3,fire:4,power:4,rail:5,signal:5,police:6,grid:7,crane:7,lift:8,drone:9,truck:10}
+const xpValues={courier:100,pizza:100,computer:110,signal:125,mechanic:105,power:115,taxi:55,bus:95,fire:115,police:125,grid:150,crane:130,lift:135,drone:110,rail:140,truck:160,side:65,stream:45}
 account.xp=demoVersion?900:clip(floor(Number(account.xp)||0),0,900)
 const rank=()=>1+floor(account.xp/100)
 const rankInfo=()=>demoVersion?'ТЕСТ · УР. 10':rank()===10?'Ур. 10 · Макс.':'Ур. '+rank()+' · '+account.xp%100+'/100'
@@ -9240,6 +9245,7 @@ function phoneHome(){
     if(!driving){
         all+=app('driveCar','car','За руль','#a3c4ff')+app('salon','key','Автосалон','#ffd4a2')+app('realty','home','Риелтор','#ffc2d6')+app('ringDrive','flag','Юг · кольцо','#9ed8bb')+
         app('taxi','taxi','Таксист','#efdc82')+app('busWork','bus','Автобус','#83e1df')+app('stationPolice','police','Патруль','#a6bafa')+app('stationFire','fire','Пожарный','#ffb18e')
+        all+=app('duty-grid','grid','Энергосеть'+gridTimeTag(true),'#5ae1c9')
         all+=app('duty-pizza','pizza','Пиццайоло','#ffac76')+app('duty-computer','computer','Сборка ПК','#87dfff')+app('duty-signal','signal','Диспетчер','#93e8c5')
         all+=app('duty-mechanic','mechanic','Механик','#ff967d')+app('duty-power','power','Энергетик','#f6d05a')
         all+=app('duty-crane','crane','Крановщик','#ffba50')+app('duty-lift','lift','Погрузчик','#86dbc1')+app('duty-drone','drone','Аэрофото','#8dcffb')
@@ -10597,6 +10603,7 @@ function craftFrame(d,dt){
 }
 
 Object.assign(paths,{
+ grid:'<path d="M12 2 4 22M12 2l8 20M5 8h14M3 13h18M8 13l9 8M16 13l-9 8M12 2v3M5 8v2m14-2v2"/>',
  pizza:'<path d="M2 5Q12-2 22 5L12 22ZM4 8Q12 2 20 8"/><circle cx="10" cy="10" r="1.3"/><circle cx="14" cy="13" r="1"/>',
  computer:'<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M8 6h4m4 0h.1"/>',
  signal:'<rect x="5" y="2" width="14" height="16" rx="3"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="13" r="2"/><path d="M12 18v4m-4 0h8"/>',
@@ -10607,6 +10614,9 @@ Object.assign(paths,{
  drone:'<path d="m6 6 12 12M6 18 18 6"/><circle cx="6" cy="6" r="3.3"/><circle cx="18" cy="6" r="3.3"/><circle cx="6" cy="18" r="3.3"/><circle cx="18" cy="18" r="3.3"/>'
 })
 const shiftBook={
+ grid:{panel:true,name:'Диспетчер энергосети',place:'Центр «Контур»',x:-72,z:-266,yaw:pi,color:'#60dfd0',fee:100000,bonus:10000,
+    info:'Восстанови питание трёх секторов за 4 минуты. За каждый сектор без ошибок получишь ещё 10 000 ₽. Четвёртая ошибка прерывает смену.',
+    keys:'Найди самую большую потерю, распредели нагрузку между станциями и подай ток в зелёной зоне. Выбирай кнопками или стрелками. E подтверждает.'},
  pizza:{panel:true,station:true,name:'Пиццайоло',place:'Пицца «Искра»',x:-17,z:-202,yaw:pi,color:'#ffae72',fee:3900,bonus:400,
     info:'Приготовь три пиццы. Выложи начинку по чеку и отправь пиццу в печь. Достань её, когда стрелка окажется в зелёной зоне. За точность с первой попытки полагается премия.',
     keys:'Клавиши 1–4 добавляют или убирают начинку. E отправляет в печь и достаёт пиццу.'},
@@ -10645,6 +10655,7 @@ let duty=null
 function shiftBrief(id){
     if(duty||driving||task||!shiftBook[id]||!checkJob(id))return
     const a=shiftBook[id]
+    if(id==='grid')return gridBrief(a)
     openMenu('dutyBrief','<small>'+a.place+'　/　Ур. '+rankNeeds[id]+'</small><h2>'+a.name+'</h2><p>'+a.info+'</p><p>'+a.keys+' C меняет ракурс, Esc ставит смену на паузу.</p>'+
     row('Полная смена',rub(a.fee))+row(a.panel?'За качество':id==='drone'?'За точное кадрирование':'За точную установку','до '+rub(3*a.bonus),'earned')+
     '<div class="pair">'+btn('resume','Назад')+btn('duty-start-'+id,'Начать смену','yellow')+'</div>')
@@ -10672,6 +10683,11 @@ function shiftKey(e){
     if(k==='KeyF')return full()
     if(k==='KeyP'||k==='Escape'){e.preventDefault();pauseShift();return}
     if(overlay!=='duty')return
+    if(duty.id==='grid'){
+        const cmd={KeyW:'up',ArrowUp:'up',KeyS:'down',ArrowDown:'down',KeyA:'prev',ArrowLeft:'prev',KeyD:'next',ArrowRight:'next',KeyE:'ok',Enter:'ok',Space:'ok',Digit1:'a',Digit2:'b',Digit3:'c'}[k]
+        if(cmd){e.preventDefault();gridInput(duty,cmd)}
+        return
+    }
     if(duty.a.panel){
         if(duty.a.station&&/^Digit[1-4]$/.test(k)){panelInput(duty,String(+k.at(-1)-1));return}
         const cmd={KeyW:'up',ArrowUp:'up',KeyS:'down',ArrowDown:'down',KeyA:'minus',ArrowLeft:'minus',KeyD:'plus',ArrowRight:'plus',KeyE:'ok',Enter:'ok',Space:'ok'}[k]
@@ -10705,6 +10721,7 @@ function shiftHud(id){
 }
 function startShift(id){
     if(!Object.hasOwn(shiftBook,id)||duty||driving||task||!checkJob(id))return
+    if(id==='grid'&&gridRemaining())return gridBrief(shiftBook.grid)
     clearResponder()
     if(mode!=='street'||dist(walker,spot(id))>5.1)enterStreet(id,true)
     destination=null;clearControls()
@@ -10716,7 +10733,8 @@ function startShift(id){
         fov:eye.fov,player:boulevard.userData.player?.visible}
     if(a.panel){
         if(boulevard.userData.player)boulevard.userData.player.visible=false
-        workOrder(d)
+        if(id==='grid')gridOrder(d)
+        else workOrder(d)
     }else if(air){
         if(boulevard.userData.player)boulevard.userData.player.visible=false
         d.tour=airTours[turn%airTours.length]
@@ -10864,12 +10882,17 @@ function advanceShift(d,precise){
 function endShift(done){
     const d=duty
     if(!d||done&&d.n!==3)return
+    if(done&&d.id==='grid'&&!gridClaim(d)){done=false;d.failure='Эта смена уже оплачена в другой вкладке.'}
     clearControls();duty=null;show('duty',false);$('duty').replaceChildren()
     $('duty').classList.remove('atWork','ready');$('duty').onclick=null
     eye.fov=d.fov;eye.updateProjectionMatrix();renderer.shadowMap.needsUpdate=true
     if(boulevard.userData.player)boulevard.userData.player.visible=!!d.player
     courier.street(0,walker);closeMenu();draw()
-    if(!done){notify('Смена прервана');return}
+    if(!done){
+        if(d.failure)openMenu('reward','<small>Центр «Контур»</small><h2>Смена прервана</h2><p>'+d.failure+'</p>'+row('Оплата',rub(0))+btn('duty-grid','К условиям смены','yellow')+btn('resume','В город'))
+        else notify('Смена прервана')
+        return
+    }
     const bonus=d.a.bonus*d.points,total=d.a.fee+bonus
     account.shifts[d.id]++;account.income[d.id]+=total;account.cash+=total
     minute+=55;if(minute>890){account.days++;minute=0}
@@ -10877,7 +10900,8 @@ function endShift(done){
     save()
     openMenu('reward','<small>'+d.a.name+'　·　3 из 3</small><h2>Смена завершена</h2>'+
         (d.air?'<div class="workGallery"></div>':'')+row('Оплата',rub(d.a.fee))+row('За точность　'+d.points+' / 3',rub(bonus))+row('Опыт','+'+xp)+row('Итого',rub(total),'earned')+
-        '<div class="pair">'+btn('resume','В город','yellow')+btn('duty-'+d.id,'Новая смена')+'</div>')
+        (d.id==='grid'?row('Следующая смена',gridTimeTag())+btn('resume','В город','yellow'):
+        '<div class="pair">'+btn('resume','В город','yellow')+btn('duty-'+d.id,'Новая смена')+'</div>'))
     if(d.air)document.querySelector('.workGallery').append(...d.photos)
 }
 function renderTerminal(d,st){
@@ -10933,6 +10957,7 @@ function shiftMarker(point,tag){
 function shiftFrame(dt){
     const d=duty
     if(!d||overlay!=='duty')return
+    if(d.id==='grid')return gridFrame(d,dt)
     if(d.a.station)return craftFrame(d,dt)
     if(d.a.panel)return workCamera(d)
     if(!d.air&&!dirty&&!d.redraw&&!d.keys.size&&!touchKeys.size&&!d.vx&&!d.vy&&!d.vz){
@@ -11893,6 +11918,238 @@ function tickEntry(dt){
     }
     if(s.t>=2.475){finishEntry();return}
     poseEntry(s);useWorld(boulevard)
+}
+
+// The interval is wall time, so sleeping in the game and switching jobs do not shorten it.
+const gridCD=30*60*1000,gridStamp=saveSlot+':gridUntil'
+let gridRefreshDue=0
+function gridRemaining(){
+    let until=Number(account.gridUntil)||0
+    try{until=max(until,Number(localStorage.getItem(gridStamp))||0)}catch{}
+    return max(0,Math.ceil((until-Date.now())/1000))
+}
+function gridClaim(d){
+    if(d!==duty||d.n!==3||d.id!=='grid'||gridRemaining())return false
+    account.gridUntil=Date.now()+gridCD
+    try{localStorage.setItem(gridStamp,String(account.gridUntil))}catch{}
+    return true
+}
+function gridClock(seconds){
+    const t=max(0,Math.ceil(seconds))
+    return fmt(floor(t/60))+':'+fmt(t%60)
+}
+function gridTimeTag(compact=false){
+    const seconds=gridRemaining()
+    if(seconds)gridRefreshDue=1
+    return '<time data-grid-time="'+(compact?'short':'long')+'">'+(seconds?'КД '+gridClock(seconds):compact?'':'Доступна')+'</time>'
+}
+function refreshGridTimers(t){
+    const labels=document.querySelectorAll('[data-grid-time]')
+    gridRefreshDue=0
+    if(!labels.length)return
+    const seconds=gridRemaining()
+    for(const node of labels)node.textContent=seconds?'КД '+gridClock(seconds):node.dataset.gridTime==='short'?'':'Доступна'
+    const start=document.querySelector('[data-cmd="duty-start-grid"]')
+    if(start)start.disabled=!!seconds
+    if(seconds)gridRefreshDue=t+500
+}
+window.addEventListener('storage',e=>{if(e.key===gridStamp)gridRefreshDue=1})
+function gridBrief(a){
+    openMenu('dutyBrief','<small>'+a.place+'　/　Ур. 7</small><h2>'+a.name+'</h2><p>'+a.info+'</p><p>'+a.keys+'</p>'+
+        row('За три сектора',rub(a.fee))+row('Премия за точность','до '+rub(3*a.bonus),'earned')+
+        row('Доступ к смене',gridTimeTag())+'<p>После выплаты перерыв 30 минут реального времени. При неудаче можно попробовать сразу.</p>'+
+        '<div class="pair">'+btn('resume','Назад')+btn('duty-start-grid','Начать смену','yellow')+'</div>')
+    refreshGridTimers(performance.now())
+}
+const gridAreas=['Технопарк','Южный порт','Северное депо','Вокзал','Набережная','Садовая','Высотки','Телецентр','Стадион','Университет','Причал','Центр']
+const gridSources=['А','Б','В']
+function gridOrder(d){
+    // Construct a valid assignment first. Keep only the totals, so every board
+    // has a solution and different valid partitions are accepted.
+    const count=5+d.n,loads=reqShuffle([3,4,5,6,7,8,9,10,11,12,13]),names=reqShuffle(gridAreas.slice())
+    const gaps=reqShuffle([1,2,3,4,5,6,7,8,9]).slice(0,count)
+    const witness=reqShuffle(Array.from({length:count},(_,i)=>i%3))
+    d.capacity=[0,0,0]
+    d.lines=names.slice(0,count).map((name,i)=>{
+        const mw=loads[i],input=17+floor(Math.random()*35)
+        d.capacity[witness[i]]+=mw
+        return {name,mw,input,output:input-gaps[i],source:-1}
+    })
+    d.fault=gaps.indexOf(max(...gaps))
+    d.sel=0;d.stage='diagnose';d.notice='';d.miss=0;d.lock=0
+    d.errors??=0
+    d.phase=0;d.band=.15-d.n*.022;d.center=.34+Math.random()*.32
+    gridDraw(d)
+}
+function gridLoad(d){
+    const load=[0,0,0]
+    for(const a of d.lines)if(a.source!==-1)load[a.source]+=a.mw
+    return load
+}
+function gridFault(d,reason){
+    d.miss++;d.errors++
+    if(d.errors>=4){
+        d.failure='Четыре ошибки. '+reason+' Попробуй ещё раз, перерыва нет.'
+        endShift(false);return
+    }
+    d.lock=.52;d.notice=reason
+    tone(148,.16,.09,'triangle',0,.58)
+    gridDraw(d)
+}
+function gridInput(d,cmd){
+    if(!d||d!==duty||overlay!=='duty'||d.id!=='grid'||d.lock>0)return
+    const lines=d.lines,diag=d.stage==='diagnose',sync=d.stage==='sync'
+    const cell=/^line-(\d)(?:-(\d))?$/.exec(cmd)
+    if(cmd==='up'||cmd==='down'){
+        if(!sync)d.sel=(d.sel+lines.length+(cmd==='down'?1:-1))%lines.length
+    }else if(cell&&!sync){
+        if(!lines[+cell[1]])return
+        d.sel=+cell[1]
+        if(!diag&&cell[2]!==undefined){
+            const s=+cell[2]
+            if(s>2)return
+            lines[d.sel].source=lines[d.sel].source===s?-1:s
+        }
+    }else if(d.stage==='balance'&&['a','b','c','prev','next'].includes(cmd)){
+        const line=lines[d.sel]
+        line.source=cmd==='next'?(line.source+1)%3:cmd==='prev'?(line.source<0?2:(line.source+2)%3):'abc'.indexOf(cmd)
+    }else if(cmd==='reset'&&d.stage==='balance'){
+        for(const a of lines)a.source=-1
+    }else if(cmd==='ok'){
+        if(diag){
+            if(d.sel!==d.fault)return gridFault(d,'Потери выше на другой линии. Сравни разницы.')
+            d.stage='balance';d.sel=0
+        }else if(!sync){
+            if(lines.some(a=>a.source<0)){
+                d.notice='Назначь станцию каждому району.';gridDraw(d);return
+            }
+            const over=gridLoad(d).findIndex((value,i)=>value>d.capacity[i])
+            if(over>=0)return gridFault(d,'Станция '+gridSources[over]+' перегружена. Перераспредели нагрузку.')
+            d.stage='sync';d.phase=0
+        }else{
+            if(abs(gridPulse(d)-d.center)>d.band)return gridFault(d,'Мимо зоны синхронизации. Дождись следующего прохода.')
+            advanceShift(d,!d.miss)
+            if(duty===d)gridOrder(d)
+            return
+        }
+        tone(578,.09,.07)
+    }else return
+    d.notice=''
+    gridDraw(d)
+}
+function gridPulse(d){return .5-.5*cos(d.phase)}
+function gridFrame(d,dt){
+    d.clock+=dt
+    if(d.clock>=240){
+        d.failure='Время вышло. Все три сектора нужно восстановить за четыре минуты.'
+        endShift(false);return
+    }
+    d.lock=max(0,d.lock-dt)
+    const seconds=Math.ceil(240-d.clock)
+    if(d.lastSecond!==seconds){
+        d.lastSecond=seconds
+        text('gridClock',gridClock(seconds))
+        $('gridClock').classList.toggle('urgent',seconds<=30)
+    }
+    if(d.stage==='sync'){
+        d.phase+=dt*(2.45+d.n*.34)
+        $('gridNeedle').style.left=(100*gridPulse(d))+'%'
+    }
+}
+function gridSkyline(d){
+    // The control room diagram reflects actual stage completion, including the final pulse.
+    let skyline=''
+    for(let i=0;i<35;i++){
+        const w=i%4===0?19:14,x=i*18,h=19+((i*71)%49)
+        const light=i<12*d.n?'#54ebce':i<12*(d.n+1)?'#ffcd72':'#436274'
+        skyline+='<rect x="'+x+'" y="'+(98-h)+'" width="'+w+'" height="'+h+'" fill="#19384a"/><path stroke="'+light+'" stroke-width="2.6" stroke-dasharray="3 4" d="M'+(x+4)+' 94v-'+(h-5)+' M'+(x+10)+' 94v-'+(h-5)+'"/>'
+    }
+    return '<svg class="gridSky" viewBox="0 0 630 102" aria-hidden="true" preserveAspectRatio="xMidYMax slice">'+skyline+
+        '<path fill="none" stroke="#92c7dc" stroke-width="2" d="M91 100 116 6 141 100M87 31H145M81 47H151M104 54 138 97M128 54 94 97M482 100 507 6 532 100M478 31H536M472 47H542M495 54 529 97M519 54 485 97M0 39Q55 59 87 31M145 31Q312 94 478 31M151 47Q312 110 472 47M536 31Q583 63 630 36"/></svg>'
+}
+function gridDraw(d){
+    const hud=$('duty'),diag=d.stage==='diagnose',sync=d.stage==='sync'
+    const titles=['Поиск потерь','Баланс мощности','Синхронизация'],stage=diag?0:sync?2:1
+    const hint=diag?'Выбери линию с наибольшей разницей между входом и выходом.':sync?'Подай ток, когда белая метка войдёт в зелёную зону.':'Назначь каждому району станцию. Заполни все три шкалы точно до лимита.'
+    const load=gridLoad(d)
+    const supply=d.capacity.map((limit,j)=>{
+        const used=load[j],percent=min(100,100*used/limit)
+        return '<div class="gridSupply '+(used>limit?'over':used===limit?'exact':'')+'"><b>'+gridSources[j]+'<span>'+used+' / '+limit+' МВт</span></b><i><em style="width:'+percent+'%"></em></i></div>'
+    }).join('')
+    const board=d.lines.map((l,i)=>{
+        const label='<span class="gridName"><i>'+fmt(i+1)+'</i>'+l.name+'</span>'
+        const sel=d.sel===i?'focus':''
+        if(diag)return '<button data-line="line-'+i+'" aria-pressed="'+(d.sel===i)+'" class="gridLine diag '+sel+'">'+label+'<b>'+l.input+'</b><b>'+l.output+'</b></button>'
+        return '<div class="gridLine '+sel+'">'+label+'<b>'+l.mw+' МВт</b><div class="gridSwitch">'+gridSources.map((key,j)=>'<button data-line="line-'+i+'-'+j+'" aria-pressed="'+(l.source===j)+'" aria-label="'+l.name+' · станция '+key+'">'+key+'</button>').join('')+'</div></div>'
+    }).join('')
+    const inner=sync?'<div class="gridSync">'+gridSkyline(d)+'<strong>Нагрузка распределена</strong><div class="gridTrack"><i style="left:'+(d.center-d.band)*100+'%;width:'+d.band*200+'%"></i><b id="gridNeedle"></b></div></div>':
+        '<div class="gridLine gridHead '+(diag?'diag':'')+'"><b>Район</b><b>'+(diag?'Вход':'Спрос')+'</b><b>'+(diag?'Выход':'Станция')+'</b></div>'+board
+    const action=diag?'Отключить линию':sync?'Подать ток':'Проверить сеть'
+    const status=diag?'↑ ↓  Выбор линии':sync?'E  Подача тока':'↑ ↓  Район　 1–3  Станция'
+    hud.innerHTML='<section id="relay"><div class="relayDesk">'+
+        '<div class="relayTop"><div class="relayBrand">'+icon('grid')+'Контур</div><small>Сектор '+(d.n+1)+' / 3</small><span class="relayErrors">Ошибки '+d.errors+' / 4</span><strong id="gridClock">'+gridClock(240-d.clock)+'</strong><button data-line="pause" aria-label="Пауза">'+icon('pause')+'</button></div>'+
+        '<div class="relaySteps">'+titles.map((t,i)=>'<div class="'+(stage===i?'on':stage>i?'done':'')+'">'+(stage>i?'✓':fmt(i+1))+'　'+t+'</div>').join('')+'</div>'+
+        '<p>'+hint+'</p>'+(diag?'':'<div class="gridMeters">'+supply+'</div>')+inner+
+        '<div class="gridBottom"><div role="status" class="'+(d.notice?'alarm':'')+'">'+(d.notice||status)+'</div>'+
+        (d.stage==='balance'?'<button data-line="reset">Сброс</button>':'')+'<button data-line="ok" class="yellow">'+action+' <kbd>E</kbd></button></div></div></section>'
+    d.lastSecond=-1
+    hud.onclick=e=>{
+        const cmd=e.target.closest('button')?.dataset.line
+        if(!cmd||overlay!=='duty'||duty!==d)return
+        if(cmd==='pause')pauseShift()
+        else gridInput(d,cmd)
+    }
+    gridFrame(d,0)
+}
+
+// Vehicles keep their original power curve and braking when no profile is fitted.
+const ecuModes={
+    stock:{name:'Заводская',torque:1,response:1,steering:1,grip:1,slide:.71,shift:.42,hint:'Исходные настройки производителя.'},
+    comfort:{name:'Комфорт',torque:.84,response:.66,steering:.78,grip:1.04,slide:.51,shift:.30,hint:'Мягкий старт и плавные повороты. Машина меньше скользит на ручнике.'},
+    sport:{name:'Спорт',torque:1.14,response:1.22,steering:1.14,grip:1.06,slide:.71,shift:.26,hint:'Быстрее разгоняется и точнее входит в повороты.'},
+    drift:{name:'Дрифт',torque:1.08,response:1.16,steering:1.24,grip:.91,slide:.94,shift:.34,drift:true,hint:'Нажми ручник в повороте. Отпусти его и держи газ с поворотом, чтобы продолжить занос. Выпрями руль для выхода.'},
+    plus:{name:'Спорт плюс',torque:1.27,response:1.47,steering:1.27,grip:1.10,slide:.76,shift:.14,hint:'Самый быстрый отклик на газ и руль. Переключения почти не прерывают разгон.'}
+}
+if(!account.firmware||typeof account.firmware!=='object'||Array.isArray(account.firmware))account.firmware={}
+function ecuKey(i){
+    const code=account.firmware[models[i].kind]
+    return account.garage[i]&&Object.hasOwn(ecuModes,code)?code:'stock'
+}
+const firmware=i=>ecuModes[ecuKey(i)]
+function connectECU(i){models[i].tune=ecuKey(i)==='stock'?null:firmware(i)}
+models.forEach((m,i)=>connectECU(i))
+let ecuPreview=null
+function ecuPanel(code,installed=false){
+    const m=models[item],owned=account.garage[item],active=ecuKey(item),spec=ecuModes[code]
+    if(!spec)return
+    ecuPreview=code
+    const option=key=>'<button data-cmd="ecuMode-'+key+'" class="'+(key===code?'chosen':'')+'" aria-pressed="'+(code===key)+'">'+ecuModes[key].name+(owned&&key===active?' ✓':'')+'</button>'
+    const meter=(title,x)=>{
+        const value=Math.round(x*100-100)
+        return '<div class="ecuMeter"><span>'+title+'</span><i><em style="width:'+Math.min(100,x*68)+'%"></em></i><b>'+(value>0?'+':'')+value+'%</b></div>'
+    }
+    const action=!owned?btn('ecuOwn','К своей машине','yellow'):
+        code!==active?btn('ecuInstall','Установить бесплатно','yellow'):btn('takeCar','Сесть за руль','yellow')
+    openMenu('dealer','<small>Техцентр　/　Прошивки</small><h1>'+m.title+'</h1>'+
+        '<div class="ecuSelect">'+['comfort','sport','drift','plus','stock'].map(option).join('')+'</div>'+
+        '<div class="ecuDetails"><strong>'+spec.name+'</strong><p>'+spec.hint+'</p>'+
+        meter('Тяга',spec.torque)+meter('Отклик руля',spec.steering)+meter('Угол заноса',spec.slide/.71)+
+        '<small>Относительно заводской настройки</small></div>'+
+        (owned?'<b class="earned" role="status">'+(installed?'Установлено':'На машине')+' · '+firmware(item).name+'</b>':'<p>Для установки купи эту машину или выбери свою.</p>')+
+        '<div class="ecuFooter">'+action+btn('ecuBack','← В автосалон')+'</div>')
+}
+function firmwareCommand(code){
+    if(!models[item])return
+    if(code==='ecuShop')return ecuPanel(ecuKey(item))
+    if(!$('modal').querySelector('.ecuSelect'))return
+    if(code==='ecuBack')return dealer(item)
+    if(code==='ecuOwn'){dealer(account.motor);return ecuPanel(ecuKey(item))}
+    if(code.startsWith('ecuMode-')&&Object.hasOwn(ecuModes,code.slice(8)))return ecuPanel(code.slice(8))
+    if(code!=='ecuInstall'||!account.garage[item]||!Object.hasOwn(ecuModes,ecuPreview))return
+    account.firmware[models[item].kind]=ecuPreview
+    connectECU(item)
+    save();tone(604,.08);tone(839,.12,.06,'triangle',.08)
+    ecuPanel(ecuPreview,true)
 }
 
 function courierModule(ui,bank,persist){
@@ -17376,6 +17633,7 @@ function tick(t){
         }
         if(riding&&(pressed('left')||pressed('right')))lookMove((pressed('left')?-1:1)*dt*230,0)
     }
+    if(overlay&&gridRefreshDue&&t>=gridRefreshDue)refreshGridTimers(t)
     if(overlay==='live'&&!document.hidden)tickStream(dt)
     if(!overlay&&mode==='street')courier.street(dt,walker)
     if(!overlay&&mode==='street'){
