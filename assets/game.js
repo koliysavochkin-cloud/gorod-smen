@@ -2287,6 +2287,7 @@ function outside(){
 
 const db=cityAssets.rail
 function binary(s,Type){
+    if(s instanceof ArrayBuffer)return new Type(s)
     if(Uint8Array.fromBase64)return new Type(Uint8Array.fromBase64(s).buffer)
     let raw=atob(s),a=new Uint8Array(raw.length)
     for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i)
@@ -3380,6 +3381,7 @@ function pause(){
     btn('resume','Продолжить','yellow')+btn('controls','Управление')+btn('shop','Магазин  ·  '+rub(account.cash))+(mode==='rail'?btn('parkTrain','Сохранить рейс и выйти в город')+btn('restart','Прервать рейс'):btn('map','Карта профессий')+btn('day','Начать следующее утро')))
 }
 function commands(code){
+    if(mode==='home'&&window.cityBoot&&!cityBoot.ready&&cityBoot.command(code))return
     if((code.startsWith('req')||code==='cancelTask')&&requestCommand(code))return
     if(code.startsWith('duty-'))return shiftCommand(code.slice(5))
     if(martCommand(code))return
@@ -3512,6 +3514,8 @@ function living(i){
 }
 function decorate(){
     for(let i=4;i<=10;i++)if(decorations[i]||installed(i)||viewShop&&i===preview){
+        // Train miniatures use the original high-detail rail mesh.
+        if(i>=8&&!db[stock[i-8].key])continue
         living(i).visible=installed(i)||viewShop&&i===preview
     }
     renderer.shadowMap.needsUpdate=true
@@ -3644,8 +3648,12 @@ function setupCity(){
         $('places').append(n);a.pin=n
     }
 }
-function preload(){
+// A purchased home uses the room builder, but needs no street or truck scene.
+function loadHomes(){
     if(!courier)courier=courierModule($('courierApp').attachShadow({mode:'open'}),account,save)
+}
+function preload(){
+    loadHomes()
     if(!truck)truck=truckModule($('truckApp').attachShadow({mode:'open'}),account,save)
     if(!boulevard){boulevard=outside();fillStreetOffers()}
 }
@@ -3811,7 +3819,7 @@ let item=0,confirmed=false,showStage=null,showCar=null,openTime=0,guideNPC,revie
 const interiors=[],vehicleCache=[],driveCars=[]
 function homeScene(i){
     if(i===0)return starterHome
-    if(!courier)preload()
+    loadHomes()
     return interiors[i]??=courier.flat(i)
 }
 function setAddress(){
@@ -4142,7 +4150,9 @@ function leaveCar(){
     if(task){notify('Заверши задание или отмени его в меню поездки');return}
     const p=walker
     let exit
-    outer: for(const k of [-1,1,-1.55,1.55])for(const f of [0,1.8,-1.8]){
+    const profile=doorProfiles[models[auto.id]?.kind]
+    const sides=profile?[-1,1].filter(k=>doorIsClear(k,profile)):[-1,1]
+    outer: for(const f of [0,1.8,-1.8])for(const k of sides){
         const x=p.x+cos(p.yaw)*k*2.14+sin(p.yaw)*f,z=p.z+sin(p.yaw)*k*2.14-cos(p.yaw)*f
         if(!blockedCity(x,z,.29)&&!boulevard.userData.impacts.onFoot(x,z,.29)&&!courier.driverNear(x,z)){exit={x,z};break outer}
     }
@@ -4151,6 +4161,8 @@ function leaveCar(){
     unseat();clearControls()
     Object.assign(walker,exit,{pitch:-.05,run:0,side:0})
     save();closeMenu()
+    show('toast',false)
+    if(profile)beginEntry(v3(exit.x,0,exit.z),true)
 }
 function blockedCity(x,z,w){
     return roadBarrier(x,z,w)||boulevard.userData.impacts.wall(x,z,w)
@@ -4526,7 +4538,7 @@ function mapToggle(){
     mapMenu()
 }
 function mapMenu(){
-    if(!task&&!requests.pending&&!boulevard)preload()
+    if(!task&&!requests.pending&&!boulevard&&(!window.cityBoot||cityBoot.ready))preload()
     const contact=!task&&!requests.pending&&streetOffers.find(o=>o.id===mapPick)
     if(!contact&&(!spot(mapPick)||spot(mapPick).inactive))mapPick='home'
     const a=contact||spot(mapPick),cat=category(a)
@@ -9643,7 +9655,10 @@ function makeAudience(model,random=Math.random){
         return line
     }
 }
-const writeComment=makeAudience(chatModel)
+let audienceModel
+function writeComment(event,speaker){
+    return (audienceModel??=makeAudience(chatModel))(event,speaker)
+}
 function crowdMessage(beat){
     const a=onAir,theme=['race','rail','talk'][channel.topic]
     const reactions=['hello',theme,channel.pc?'high':'low',channel.cam?'cam':theme,a.votes?'voting':theme,
@@ -11723,7 +11738,15 @@ const doorProfiles={
 }
 const doorEdge={value:new T.Vector4()},doorRoof={value:new T.Vector4()}
 let boarding=null,entryDriver
-function beginEntry(from){
+function doorIsClear(side,profile){
+    const [front,rear,,,,,,width]=profile
+    for(const z of [rear,front+.51])for(const x of [width+.5,width+1.07]){
+        const p=auto.body.o.localToWorld(v3(side*x,0,z))
+        if(blockedCity(p.x,p.z,.19)||courier.driverNear(p.x,p.z)||boulevard.userData.impacts.onFoot(p.x,p.z,.16))return false
+    }
+    return true
+}
+function beginEntry(from,exiting=false){
     const profile=doorProfiles[models[auto.id]?.kind]
     if(!profile||mode!=='street'||overlay)return
     const [front,rear,sill,belt,lead,top,cut,width,hip]=profile
@@ -11731,14 +11754,7 @@ function beginEntry(from){
     // Prefer the side the player came from. Check for walls before swinging out.
     const start=from&&o.worldToLocal(from)
     const preferred=start&&start.x>.36?1:-1
-    const open=side=>{
-        for(const z of [rear,front+.51])for(const x of [width+.5,width+1.07]){
-            const p=o.localToWorld(v3(side*x,0,z))
-            if(blockedCity(p.x,p.z,.19)||courier.driverNear(p.x,p.z))return false
-        }
-        return true
-    }
-    const side=open(preferred)||!open(-preferred)?preferred:-preferred
+    const side=exiting||doorIsClear(preferred,profile)||!doorIsClear(-preferred,profile)?preferred:-preferred
     const root=group(shell),hinge=group(root,side*width,0,front)
     doorEdge.value.set(front,rear,sill,belt)
     doorRoof.value.set(lead,top,cut,side)
@@ -11764,10 +11780,10 @@ function beginEntry(from){
     const a=entryDriver??=performer(1)
     root.add(a.o)
     const arrive=start&&start.x*side>width&&abs(start.z-rear)<1.17
-    boarding={root,skin,coat,hinge,side,actor:a,shadow:shadow(root,0,0,1.28,.985,.036),
+    boarding={root,skin,coat,hinge,side,exiting,actor:a,shadow:shadow(root,0,0,1.28,.985,.036),
         front,rear,width,belt,top,x,z,hip,span,sill,t:0,waiting:0,
-        startX:arrive?clip(abs(start.x),width+.58,width+1.28):width+1.118,
-        startZ:arrive?start.z:rear+.631}
+        startX:exiting?abs(start.x):arrive?clip(abs(start.x),width+.58,width+1.28):width+1.118,
+        startZ:exiting||arrive?start.z:rear+.631}
     document.body.setAttribute('data-entry','')
     courier.street(0,walker);streetCast(boulevard)
     prev=performance.now()
@@ -11788,8 +11804,15 @@ function entryReach(a,i,point,amount,knee=null,foot=0){
     if(knee)b[i+2].quaternion.slerp(lower.invert().multiply(new T.Quaternion().setFromAxisAngle(v3(1,0,0),foot)),amount)
 }
 function poseEntry(s){
-    const {actor:a,hinge,side,t,width,front,rear,span,belt,top,hip,x,z}=s
-    const ramp=(a,b)=>{const u=clip((t-a)/(b-a),0,1);return u*u*(3-2*u)}
+    const {actor:a,hinge,side,width,front,rear,span,belt,top,hip,x,z,exiting}=s
+    // Use the same door and contact poses, with a different rhythm for pushing out,
+    // standing up, closing the door, then turning to walk down the street.
+    const time=s.t
+    const t=exiting?time<.66?mix(2.475,1.457,time/.66):
+        time<1.46?mix(1.457,.739,(time-.66)/.8):
+        time<1.90?mix(.739,.36,(time-1.46)/.44):mix(.36,0,clip((time-1.90)/.49,0,1)):time
+    const ramp=(a,b,v=t)=>{const u=clip((v-a)/(b-a),0,1);return u*u*(3-2*u)}
+    const away=exiting?ramp(1.736,2.411,time):0
     const walk=ramp(-.044,.437),pull=ramp(.36,.928),close=ramp(1.457,2.038)
     const turn=ramp(.655,1.281),step=ramp(.81,1.569),sit=ramp(.892,1.515)
     const lean=ramp(.177,.399)*(1-ramp(.409,.697)),duck=ramp(.789,1.18)*(1-ramp(1.325,1.741))
@@ -11799,8 +11822,11 @@ function poseEntry(s){
     const px=mix(side*distance,x,step),pz=mix(mix(s.startZ,rear+.136,walk)+.202*pull,z,ramp(.775,1.485))
     a.o.position.set(px,0,pz)
     a.o.rotation.y=-side*(pi*.5+turn*pi*.5-.158*(1-walk)+.117*walk*(1-turn))
+    if(exiting)a.o.rotation.y=mix(a.o.rotation.y,-side*pi,away)
     s.shadow.position.set(px,.036,pz);s.shadow.scale.x=1.28*(1-step)
-    perform(a,t*1.231+.193,'idle',false,-side*(.244+.348*pull)*(1-turn),.747*(1-ramp(.157,.428)),.321*lean+.187*duck)
+    const glance=exiting?side*(.45*ramp(.07,.38,time)*(1-ramp(.584,1.159,time))-.36*sin(pi*away)):0
+    const stride=exiting?.596*sin(pi*away):.747*(1-ramp(.157,.428))
+    perform(a,(exiting?time:t)*1.231+.193,'idle',false,glance-side*(.244+.348*pull)*(1-turn)*(1-away),stride,.321*lean+.187*duck)
     const {b}=a
     b[0].position.y=mix(b[0].position.y,hip,sit)-.035*lean-(.095+.066*low)*duck
     b[1].rotation.x+=.347*lean+(.515+.242*low)*duck-.115*sit
@@ -11829,6 +11855,15 @@ function poseEntry(s){
     const orbit=(1-follow)*(1.206-(.249-.176*tall)*pan),radius=mix(3.10+.106*pan+.448*(1-walk)+.336*tall,7.6,follow)
     const aim=s.root.localToWorld(v3(side*mix(1.19-.593*pan,0,follow),mix(.92-.109*step+.152*tall+.076*(hip-.45),1.08,follow),mix(rear+.184-.421*step,-2.25,follow)))
     eye.position.copy(s.root.localToWorld(v3(side*(radius*sin(orbit)+.639*(1-follow)),mix(1.574-.183*pan+.241*tall,3.18,follow),radius*cos(orbit)+rear*(1-follow))))
+    if(exiting){
+        const followFoot=ramp(1.659,2.446,time),first=ramp(1.975,2.475,time)
+        const behindFoot=v3(side*(s.startX+.56*(1-first)),1.633+.36*(1-first),s.startZ+2.67*(1-first))
+        const lookAhead=v3(side*s.startX,1.633-2.7*Math.tan(.05),s.startZ-2.7)
+        eye.position.lerp(s.root.localToWorld(behindFoot),followFoot)
+        aim.lerp(s.root.localToWorld(lookAhead),followFoot)
+        // Keep the eye outside the head as the view passes over the shoulder.
+        a.o.visible=first<.806
+    }
     const line=eye.position.clone().sub(aim),length=line.length()
     for(let d=.75;d<length;d+=.295){
         const p=aim.clone().addScaledVector(line,d/length)
@@ -11839,7 +11874,7 @@ function poseEntry(s){
 function finishEntry(){
     if(!boarding)return
     const {root,skin,coat,actor}=boarding
-    skin.material=coat;actor.o.removeFromParent();root.removeFromParent()
+    skin.material=coat;actor.o.visible=true;actor.o.removeFromParent();root.removeFromParent()
     document.body.removeAttribute('data-entry')
     boarding=null;dirty=true
 }
@@ -11849,8 +11884,9 @@ function tickEntry(dt){
     else{
         const was=s.t
         s.t+=dt
-        if(was<.362&&s.t>=.362)tone(264,.065,.044,'triangle',0,.39)
-        if(was<2.02&&s.t>=2.02){
+        const latch=s.exiting?.281:.362,shut=s.exiting?1.866:2.02
+        if(was<latch&&s.t>=latch)tone(264,.065,.044,'triangle',0,.39)
+        if(was<shut&&s.t>=shut){
             tone(136,.124,.113,'triangle',0,.41)
             tone(278,.044,.038,'triangle',.022,.32)
         }
@@ -14361,6 +14397,7 @@ function environment(studio){
 let indoor=environment(true),outdoor=environment(false)
 scene.environment=indoor
 function binary(s,Type){
+    if(s instanceof ArrayBuffer)return new Type(s)
     if(Uint8Array.fromBase64)return new Type(Uint8Array.fromBase64(s).buffer)
     let raw=atob(s),a=new Uint8Array(raw.length)
     for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i)
@@ -17068,7 +17105,7 @@ function actionKey(){
             passed=true;apartment.userData.card.visible=false
             renderer.shadowMap.needsUpdate=true
             tone(571);notify('Пропуск в кармане')
-        }else enterStreet()
+        }else if(!window.cityBoot?.waitFor('city',actionKey))enterStreet()
     }else if(mode==='street')visit(nearby)
 }
 let mainAvatar
@@ -17156,6 +17193,7 @@ function moveCamera(){
 }
 function camToggle(){
     if(overlay)return
+    if(mode==='home'&&!viewId&&window.cityBoot?.waitFor('cast',camToggle))return
     if(driving){driveView=(driveView+1)%3;orbit=0;notify(['Вид сзади','С капота','С высоты'][driveView]);return}
     viewId=(viewId+1)%(mode==='rail'?3:2)
     resetLook();uiMode()
@@ -17201,7 +17239,7 @@ function controls(){
     document.querySelector('.brand').innerHTML=icon('train')
     const keys={KeyW:'up',ArrowUp:'up',KeyS:'down',ArrowDown:'down',KeyA:'west',KeyD:'east',ArrowLeft:'left',ArrowRight:'right',Space:'emergency',KeyX:'idle',ShiftLeft:'sprint'}
     addEventListener('keydown',e=>{
-        if(jobMode||e.ctrlKey||e.altKey||e.metaKey)return
+        if(jobMode||e.ctrlKey||e.altKey||e.metaKey||window.cityBoot?.waiting)return
         const k=e.code
         if(k==='Tab')return
         if(k==='Space'||k.startsWith('Arrow'))e.preventDefault()
@@ -17319,8 +17357,9 @@ function tick(t){
     }
     const dt=clip((t-prev)*.001,0,.166)
     prev=t;elapsed+=dt
+    if(window.cityBoot?.waiting){requestAnimationFrame(tick);return}
     if(boarding){
-        if(overlay||!driving||mode!=='street'||pressed('up')||pressed('down'))finishEntry()
+        if(overlay||boarding.exiting===driving||mode!=='street'||pressed('up')||pressed('down'))finishEntry()
         else{
             tickEntry(dt)
             if(boarding){requestAnimationFrame(tick);return}
@@ -17364,5 +17403,8 @@ function tick(t){
     requestAnimationFrame(tick)
 }
 addEventListener('resize',()=>{dirty=true})
-for(let name of ['asphalt','pavers','skydome','spray'])districtMap(name)
+function loadOutdoorMaterials(){
+    for(let name of ['asphalt','pavers','skydome','spray'])districtMap(name)
+}
+if(!window.cityBoot)loadOutdoorMaterials()
 controls();setupCity();beginDay();draw();show('load',false);requestAnimationFrame(tick)

@@ -1068,12 +1068,12 @@ body[data-entry] :is(#hud,#toolbar,#toast),body:not([data-entry]) #skipEntry{dis
  #shade.phone [data-cmd=cancelCall]{display:flex}
 }
 </style>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/game.js?v=26" as="script">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23091e2c'/%3E%3Cpath d='M5 24 11 8H17L11 24ZM15 24 21 8H27L21 24Z' fill='%23ffbf42'/%3E%3C/svg%3E"><link rel="preload" href="assets/home.bin?v=27" as="fetch" crossorigin fetchpriority="high"><link rel="preload" href="assets/three.js?v=20" as="script" fetchpriority="high"><link rel="preload" href="assets/game.js?v=27" as="script" fetchpriority="high">
 <style>#load{z-index:5000;background:radial-gradient(ellipse at 48% 90%,#194055,#081e2b 82%)}#intro{width:min(390px,83vw);text-align:left}#intro b{font-size:clamp(28px,6.4vw,47px);display:block;letter-spacing:-.035em;font-weight:720}#intro b:before{content:"";display:inline-block;width:.16em;height:.7em;background:#ffbf42;margin-right:.32em;transform:skewX(-11deg)}#intro progress{appearance:none;display:block;width:100%;height:5px;border:none;border-radius:4px;overflow:hidden;background:#365367;margin:23px 0 12px;accent-color:#ffbf42}#intro progress::-webkit-progress-bar{background:#365367}#intro progress::-webkit-progress-value{background:#ffbf42;transition:width .25s}#intro progress::-moz-progress-bar{background:#ffbf42}#bootText{display:block;color:#cedde7;font-size:15px;letter-spacing:0}#retryGame{margin-top:16px}</style>
 </head><body>
 <canvas id="game"></canvas>
 <section id="duty" hidden></section>
-<div id="load"><div id="intro"><b>Город смен</b><progress id="bootProgress" value="0" max="100"></progress><span id="bootText">Загружаем город…</span><button id="retryGame" class="yellow" hidden>Повторить</button></div></div>
+<div id="load"><div id="intro"><b>Город смен</b><progress id="bootProgress" value="0" max="100"></progress><span id="bootText">Открываем квартиру…</span><button id="retryGame" class="yellow" hidden>Повторить</button></div></div>
 <main id="hud">
  <div id="mission" class="glass">
   <div class="brand"></div>
@@ -1138,58 +1138,231 @@ body[data-entry] :is(#hud,#toolbar,#toast),body:not([data-entry]) #skipEntry{dis
 <div id="truckApp" hidden></div>
 <div id="courierApp" hidden></div>
 <div id="turn"><div id="phone"></div><b>Поверни телефон</b><span>Для игры нужен горизонтальный экран</span><button id="rotate" class="yellow">Во весь экран</button></div>
-<script>
+<style>
+#assetWait{color:#f3f6f7;background:#102433;border:1px solid #ffffff27;border-radius:20px;padding:24px;width:min(365px,88vw);box-shadow:0 12px 64px #01081166}
+#assetWait::backdrop{background:#07172280}
+#assetWait b{font-size:21px}
+#assetWait p{margin:8px 0 0;color:#cbdbdf;font-size:15px;line-height:1.45}
+#assetWait progress{height:6px;border:0;border-radius:5px;width:100%;margin:16px 0 20px;display:block;overflow:hidden;background:#3e515c;accent-color:#ffc147}
+#assetWait progress::-webkit-progress-value{background:#ffc147}
+#assetWait progress::-webkit-progress-bar{background:#3e515c}
+#assetWait button{padding:9px 16px;min-height:38px;border-radius:10px;font-size:15px}
+#assetWait [hidden]{display:none}
+#assetWait footer{display:flex;justify-content:flex-end;gap:12px}
+</style>
+<dialog id="assetWait" aria-labelledby="assetTitle"><b id="assetTitle">Готовим город</b>
+<p id="assetState" role="status"></p><progress id="assetPercent" max="100"></progress>
+<footer><button id="assetCancel">Назад</button><button id="assetRetry" class="yellow" hidden>Повторить</button></footer></dialog><script>
+// Undo the byte shuffle and modular differences, keeping shared arrays shared.
+// The same function also runs in Node for byte-for-byte regression checks.
+function meshArchive(buffer){
+    const header=new DataView(buffer).getUint32(0,true)
+    const raw=new TextDecoder().decode(new Uint8Array(buffer,4,header))
+    const [table,model]=JSON.parse(raw)
+    let offset=4+header
+    const arrays=table.map(([bytes,width,delta])=>{
+        const start=offset
+        offset+=bytes
+        if(!width)return buffer.slice(start,offset)
+        const dest=new Uint8Array(bytes),packed=new Uint8Array(buffer,start,bytes)
+        let j=0
+        for(let lane=0;lane<width;lane++)
+            for(let i=lane;i<bytes;i+=width)dest[i]=packed[j++]
+        const a=width===4?new Uint32Array(dest.buffer):width===2?new Uint16Array(dest.buffer):dest
+        for(let i=delta;i<a.length;i++)a[i]+=a[i-delta]
+        return dest.buffer
+    })
+    if(offset!==buffer.byteLength)throw Error('Размер модели')
+    function restore(obj){
+        if(!obj||typeof obj!=='object')return obj
+        if(Number.isInteger(obj.$))return arrays[obj.$]
+        for(const k of Object.keys(obj))obj[k]=restore(obj[k])
+        return obj
+    }
+    return {data:restore(model),arrays}
+}
+
+// Start the interactive room before downloading the outdoor meshes.
 const cityAssets=Object.create(null)
-;(async()=>{
- const sizes={"district": 2202486, "rail": 1764426, "cast": 6013676, "dialogue": 111300, "port": 86248, "imports": 3212527, "cars": 2500914, "interiors": 339979, "freight": 2063535}, total=Object.values(sizes).reduce((a,b)=>a+b,0)
- const label=document.getElementById('bootText'),bar=document.getElementById('bootProgress'),retry=document.getElementById('retryGame')
- let loaded=0, failed=false
- retry.onclick=()=>location.reload()
- function fail(message){
-   failed=true
-   label.textContent=message
-   retry.hidden=false
- }
- function run(file){
-   return new Promise((ok,no)=>{
-     const script=document.createElement('script')
-     script.src='assets/'+file+(file==='game.js'?'?v=26':'?v=20')
-     script.onload=ok
-     script.onerror=no
-     document.body.appendChild(script)
-   })
- }
- async function asset(key){
-   const response=await fetch('assets/'+key+'.bin?v='+(key==='port'?22:20))
-   if(!response.ok)throw Error(key)
-   let count=0
-   const stream=response.body.pipeThrough(new TransformStream({
-     transform(chunk,controller){
-       count+=chunk.byteLength
-       if(count>sizes[key])throw Error('Размер файла '+key)
-       controller.enqueue(chunk)
-     }
-   })).pipeThrough(new DecompressionStream('gzip'))
-   const data=await new Response(stream).json()
-   if(count!==sizes[key])throw Error('Размер файла '+key)
-   cityAssets[key]=data
-   if(failed)return
-   loaded+=sizes[key]
-   bar.value=Math.floor(96*loaded/total)
-   label.textContent='Загружаем город · '+bar.value+'%'
- }
- if(!window.DecompressionStream)return fail('Для запуска обнови браузер до последней версии.')
- try {
-   await Promise.all([run('three.js'),...Object.keys(sizes).map(asset)])
-   Object.assign(cityAssets.cars,cityAssets.imports)
-   label.textContent='Готовим город…'
-   bar.value=100
-   await run('game.js')
-   if(!document.getElementById('load').hidden)fail('Не удалось запустить 3D. Проверь поддержку WebGL и аппаратное ускорение в браузере.')
- }catch(err){
-   console.error(err)
-   fail('Не удалось загрузить город. Проверь соединение и повтори попытку.')
- }
+window.cityBoot=(()=>{
+    const sizes={"rail": 297137, "cast": 4287252, "dialogue": 111300, "port": 86248, "imports": 2254004, "cars": 1718776, "interiors": 339979, "freight": 598187, "streets": 1890179, "home": 312651}
+    const el=id=>document.getElementById(id)
+    const panel=el('assetWait'),title=el('assetTitle'),message=el('assetState'),meter=el('assetPercent')
+    const completed=new Set(),pending=new Map(),progress=new Map()
+    const keys=['cast','streets','cars','imports','rail','freight','port','interiors','dialogue']
+    const total=keys.reduce((sum,k)=>sum+sizes[k],0)
+    const cache=window.isSecureContext&&'caches' in window?
+        Promise.resolve().then(()=>caches.open('gorod-smen-models-1')).catch(()=>null):Promise.resolve(null)
+    let request=null,animation=0
+    function update(){
+        animation=0
+        if(!request||request.failed)return
+        const k=request.key,all=k==='city'
+        const bytes=all?keys.reduce((sum,id)=>sum+(progress.get(id)||0),0):progress.get(k)||0
+        meter.value=Math.min(99,Math.floor(100*bytes/(all?total:sizes[k])))
+        message.textContent='Загружено '+meter.value+' %'
+    }
+    function note(key,n){
+        progress.set(key,n)
+        if(request&&!animation)animation=requestAnimationFrame(update)
+    }
+    // Only keep validated compressed data. A failed or evicted cache never blocks play.
+    const packed=new Set(['cast','cars','imports','rail','freight'])
+    // One background worker releases its memory once all geometry has been decoded.
+    let decoder,workersAllowed=true
+    const tasks=new Map()
+    function decode(key,buffer){
+        if(workersAllowed&&!decoder)try{
+            const source=meshArchive.toString()+"\nonmessage=e=>{const [key,buffer]=e.data;try{const {data,arrays}=meshArchive(buffer);postMessage([key,data],arrays)}catch{postMessage([key,null])}}"
+            const link=URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
+            decoder=new Worker(link)
+            URL.revokeObjectURL(link)
+            decoder.onmessage=({data:[key,v]})=>{
+                const q=tasks.get(key)
+                tasks.delete(key)
+                if(v)q.resolve(v);else q.reject(Error(key))
+            }
+            decoder.onerror=()=>{
+                for(const q of tasks.values())q.reject(Error('Worker'))
+                tasks.clear()
+                workersAllowed=false;decoder.terminate();decoder=null
+            }
+        }catch{workersAllowed=false;decoder=null}
+        if(!decoder)return meshArchive(buffer).data
+        return new Promise((resolve,reject)=>{
+            tasks.set(key,{resolve,reject})
+            decoder.postMessage([key,buffer],[buffer])
+        })
+    }
+    async function read(key,retry=false){
+        const model=packed.has(key)
+        const url='assets/'+(model?'z':'')+key+'.bin?v='+(model||key==='home'||key==='streets'?27:key==='port'?22:20)
+        const storage=await cache
+        const cached=!retry&&key!=='home'&&await storage?.match(url).catch(()=>null)
+        const controller=new AbortController()
+        let timeout
+        const reset=()=>{
+            clearTimeout(timeout)
+            timeout=setTimeout(()=>controller.abort(),25000)
+        }
+        try{
+            reset()
+            const response=cached||await fetch(url,{signal:controller.signal,cache:retry?'reload':'force-cache'})
+            if(!response.ok||!response.body)throw Error(key)
+            const copy=storage&&!cached&&key!=='home'?response.clone():null
+            let count=0
+            const stream=response.body.pipeThrough(new TransformStream({
+                transform(chunk,out){
+                    reset()
+                    count+=chunk.byteLength
+                    if(count>sizes[key])throw Error(key)
+                    note(key,count)
+                    out.enqueue(chunk)
+                }
+            })).pipeThrough(new DecompressionStream('gzip'))
+            const body=new Response(stream)
+            const data=model?await decode(key,await body.arrayBuffer()):await body.json()
+            if(count!==sizes[key])throw Error(key)
+            if(copy)storage.put(url,copy).catch(()=>{})
+            // Object identity is shared with the engine and apartment builder.
+            if(key==='home'){Object.assign(cityAssets,data);return}
+            if(key==='streets'){
+                for(const k of ['meshes','maps'])Object.assign(cityAssets.district[k],data[k])
+            }
+            else if(key==='imports')Object.assign(cityAssets.cars,data)
+            else Object.assign(cityAssets[key],data)
+            completed.add(key)
+            if(decoder&&[...packed].every(k=>completed.has(k))){decoder.terminate();decoder=null}
+            if(key==='streets'&&typeof loadOutdoorMaterials==='function')loadOutdoorMaterials()
+            if(key==='rail'&&typeof installed==='function'&&[8,9,10].some(installed))decorate()
+        }catch(e){
+            if(cached)await storage.delete(url).catch(()=>{})
+            note(key,0)
+            throw e
+        }finally{clearTimeout(timeout)}
+    }
+    function get(k){
+        if(completed.has(k))return Promise.resolve()
+        if(!pending.has(k)){
+            const job=read(k).catch(()=>new Promise(resolve=>setTimeout(resolve,450)).then(()=>read(k,true)))
+            pending.set(k,job.finally(()=>pending.delete(k)))
+        }
+        return pending.get(k)
+    }
+    const done=k=>k==='city'?completed.size===keys.length:completed.has(k)
+    function cancel(){
+        request=null
+        panel.close()
+        prev=performance.now()
+    }
+    async function wait(q){
+        el('assetRetry').hidden=true
+        title.textContent=({cast:'Загружаем героя',rail:'Готовим поезда',dialogue:'Готовим эфир'})[q.key]||'Готовим город'
+        update()
+        try{
+            await Promise.all((q.key==='city'?keys:[q.key]).map(get))
+        }catch{
+            if(request!==q)return
+            q.failed=true
+            title.textContent='Загрузка прервалась'
+            message.textContent='Проверь соединение и повтори попытку. Загруженные модели сохранятся.'
+            el('assetRetry').hidden=false
+            return
+        }
+        if(request!==q)return
+        cancel()
+        q.resume()
+    }
+    function waitFor(key,resume){
+        if(done(key))return false
+        if(request)return true
+        clearControls()
+        request={key,resume}
+        panel.showModal()
+        wait(request)
+        return true
+    }
+    panel.oncancel=e=>{e.preventDefault();cancel()}
+    el('assetCancel').onclick=cancel
+    el('assetRetry').onclick=()=>{if(request){request.failed=false;wait(request)}}
+    const local=new Set(('resume back day pause controls shop career map jobMap mapBack openStore inventory fitKit fitMed reqBook leisure story studio kit testSound closeStudio').split(' '))
+    function command(code){
+        if(local.has(code)||/^(category[0-4]|select-|cat[013]$|look\d|buy\d|equip\d|part|theme\d)/.test(code))return false
+        const key=code==='cat2'?'rail':code==='goLive'?'dialogue':'city'
+        return waitFor(key,()=>commands(code))
+    }
+    function script(file){
+        return new Promise((ok,no)=>{
+            const s=document.createElement('script')
+            s.async=false
+            s.src='assets/'+file
+            s.onload=ok;s.onerror=no
+            document.body.appendChild(s)
+        })
+    }
+    async function start(){
+        const label=el('bootText'),bar=el('bootProgress'),retry=el('retryGame')
+        retry.onclick=()=>location.reload()
+        try{
+            if(!window.DecompressionStream)throw Error('Для запуска обнови браузер.')
+            performance.mark('gorod-start')
+            bar.removeAttribute('value')
+            await Promise.all([script('three.js?v=20'),get('home')])
+            await script('game.js?v=27')
+            if(!el('load').hidden)throw Error('Проверь поддержку WebGL и аппаратное ускорение браузера.')
+            performance.mark('gorod-home')
+            const results=await Promise.allSettled(keys.map(get))
+            if(results.every(v=>v.status==='fulfilled')){
+                performance.mark('gorod-city')
+                if(mode==='home'&&overlay==='map'&&!request)mapMenu()
+            }
+        }catch(e){
+            label.textContent=e.message||'Проверь соединение и повтори попытку.'
+            retry.hidden=false
+        }
+    }
+    return {start,waitFor,command,get ready(){return done('city')},get waiting(){return !!request}}
 })()
-</script>
-</body></html>
+cityBoot.start()
+
+</script></body></html>
