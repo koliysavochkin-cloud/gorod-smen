@@ -570,7 +570,7 @@ function bakeStreetLight(entries){
     c.width=2048;c.height=2560
     g.scale(2,2);g.translate(683,714);g.globalCompositeOperation='lighter'
     const lots=cityBuildings.slice()
-    for(const v of holdings)if(!v.placeId)lots.push([v.x,v.bz+20,0,v.kind===2?9.6:v.kind===1?6.8:5.2,4.66,3.8])
+    for(const v of holdings)if(!v.placeId)lots.push([v.x,v.bz+20,0,v===techSite?12:v.kind===2?9.6:v.kind===1?6.8:5.2,4.66,3.8])
     lots.push([163,-284,0,5.2,4.66,3.8])
     for(const x of [-71,-53,-36,38,57,79,99])lots.push([x,341,1,10,8,7])
     for(const x of [-195,-171,-147])lots.push([x,389,0,10,8,7])
@@ -3918,6 +3918,7 @@ function modelCredit(i){
     return '<details class="vehicleCredit"><summary>'+name+' · 3D</summary><p><a href="https://sketchfab.com/models/'+uid+'" target="_blank" rel="noopener noreferrer">'+title+'</a> — '+artist+' · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a><br>Через Objaverse. Для игры изменены сетка, материалы, масштаб и колёса.</p></details>'
 }
 function dealer(i=account.motor>=6?account.motor:6,ask=false){
+    ecuFromCenter=false
     preload();mountShowcase()
     if(item!==i||overlay!=='dealer')Object.assign(exhibit,{angle:.81,hold:elapsed+1.23,id:null,lift:0,zoom:1})
     item=i;confirmed=ask;const m=models[i]
@@ -4335,6 +4336,9 @@ function autoStep(dt){
 }
 function autoAction(){
     if(abs(auto.speed)>=.65||task?.waiting)return
+    if(techArrival()){
+        destination=null;clearControls();return business(techIndex)
+    }
     const store=activeMart()
     if(store)return enterMart(store)
     if(task?.request!=null&&auto.detour)return
@@ -4395,8 +4399,10 @@ function carInfo(){
     if(task?.plot&&!task.waiting)subtitle=d<8.3?(stopped?'Нажми E · '+goal.act:'Остановись у метки'):chase?'★★★ Патруль · '+round(dist(chase,p))+' м / Задержание '+round(chase.lock/6*100)+'%':task.lines[task.stage]||'Следуй по меткам'
     if(auto.detour)subtitle='Заезд в 24/7 · Задание сохранено'
     if(store)subtitle=stopped?'Нажми E для входа в магазин':'Остановись у магазина 24/7'
+    const atTech=techArrival()
+    if(atTech)subtitle='Нажми E для входа в техцентр'
     text('part',subtitle)
-    action=stopped&&store?'Войти в 24/7':stopped&&!auto.detour&&!task?.waiting?(task?d<8.3&&goal.act?goal.act:'':'Выйти из машины'):''
+    action=atTech?'В техцентр':stopped&&store?'Войти в 24/7':stopped&&!auto.detour&&!task?.waiting?(task?d<8.3&&goal.act?goal.act:'':'Выйти из машины'):''
     show('pin',!!goal&&d>8.29)
     if(goal){
         const dx=goal.x-p.x,dz=goal.z-p.z,angle=Math.atan2(dx,-dz)-p.yaw
@@ -4450,7 +4456,10 @@ spots.push(
  {id:'west',drive:true,x:-322,z:82,yaw:0,icon:'flag',name:'Западный проспект',place:'Западный район',color:'#f8c582',act:'За руль',info:'Проспект ведёт к кольцу у старой пристани. За ним начинается западная объездная.',pay:'Свободная поездка'}
 )
 const mapGroups=['Работа','Услуги','Жильё','Бизнес','Поездки']
+let techMapTab=3
+function inMapTab(a,tab){return a===techSpot?tab===1||tab===3:category(a)===tab}
 function category(a){
+    if(a===techSpot)return techMapTab
     return a.index!=null||a.id==='press'?3:a.estate!=null||a.id==='home'?2:a.drive||a.id==='south'?4:a.bank||a.id==='cars'||a.id==='agent'?1:0
 }
 // Keep only a small, overscanned patch of the static map. Icons and directions
@@ -4511,7 +4520,7 @@ function radar(c,big=false,cab=false){
     for(const a of spots)if(!a.inactive){
         if(!big){circle(a,4,a.color);continue}
         if(cab){circle(a,9,a.color);continue}
-        if(category(a)===tab){active.push(a);continue}
+        if(inMapTab(a,tab)){active.push(a);continue}
         ctx.globalAlpha=.52;circle(a,7,a.color);ctx.globalAlpha=1
     }
     for(const [i,a] of active.entries()){
@@ -4547,7 +4556,7 @@ function mapMenu(){
     if(!contact&&(!spot(mapPick)||spot(mapPick).inactive))mapPick='home'
     const a=contact||spot(mapPick),cat=category(a)
     const tabs=mapGroups.map((title,i)=>btn('category'+i,title,cat===i?'chosen':'')).join('')
-    const marks=spots.filter(q=>!q.inactive&&category(q)===cat).map((q,i)=>btn('select-'+q.id,'<em>'+(i+1)+'</em>'+q.name+(q.id==='grid'?gridTimeTag(true):'')+((q===footMission()||canWork(q.id))?'':'<span class="rankLock">Ур. '+rankNeeds[q.id]+'</span>'),q===a?'location selected':'location')
+    const marks=spots.filter(q=>!q.inactive&&inMapTab(q,cat)).map((q,i)=>btn('select-'+q.id,'<em>'+(i+1)+'</em>'+q.name+(q.id==='grid'?gridTimeTag(true):'')+((q===footMission()||canWork(q.id))?'':'<span class="rankLock">Ур. '+rankNeeds[q.id]+'</span>'),q===a?'location selected':'location')
       .replace('<button ','<button style="--pin:'+q.color+'" ')).join('')
     const work=Object.hasOwn(account.shifts,a.id)
     const stat=a.id==='grid'&&canWork('grid')?'От 100 000 ₽ · '+gridTimeTag()+' · Смены '+account.shifts.grid:a===footMission()?'Сюжет · '+currentLine():a.estate!=null&&account.estate[a.estate]?'В собственности':a.index!=null&&deeds[holdings[a.index].key]?'В собственности':(a!==footMission()&&!canWork(a.id))?'Откроется на уровне '+rankNeeds[a.id]:a.id==='taxi'?'Поездки · '+cabLog.trips+'　Рейтинг · '+taxiRank()+' ★':work?'Смены · '+account.shifts[a.id]+'　Доход · '+rub(account.income[a.id]):a.pay
@@ -4575,7 +4584,9 @@ function mapMenu(){
 }
 function cityCommand(code){
     if(/^category[0-4]$/.test(code)&&overlay==='map'){
-        mapPick=spots.find(a=>!a.inactive&&category(a)===+code.slice(-1)).id;mapMenu();return true
+        const tab=+code.slice(-1)
+        techMapTab=tab===1?1:3
+        mapPick=spots.find(a=>!a.inactive&&inMapTab(a,tab)).id;mapMenu();return true
     }
     if(code==='city'){backCity('rail');return true}
     if(code==='ringDrive'){southernStart();return true}
@@ -4617,8 +4628,10 @@ const holdings=[
  {key:'books',kind:5,name:'Книжный',at:'Проспект Науки',x:-313,bz:-516,price:1450000,hour:183000},
  {key:'sport',kind:5,name:'Спорт',at:'Западный причал',x:-489,bz:176,price:2600000,hour:337000},
  {key:'studio',kind:6,name:'Фотосалон',at:'Обсерватория',x:-493,bz:-536,price:1710000,hour:216000},
- {key:'gadgets',kind:6,name:'Электроника',at:'Горный парк',x:-149,bz:-252,price:3550000,hour:475000}
+ {key:'gadgets',kind:6,name:'Электроника',at:'Горный парк',x:-149,bz:-252,price:3550000,hour:475000},
+ {key:'tech',kind:3,name:'Техцентр',at:'«Импульс» · Западное шоссе',x:-366,bz:-422,price:5000000,hour:700000}
 ]
+const techIndex=holdings.findIndex(v=>v.key==='tech')
 const shopTypes=['Ларёк','Шаурмичная','Магазин 24/7','Компании','У дома','Магазины','Техника']
 const shopSigns=['ПРЕССА','КОФЕ','ШАУРМА','ШАУРМА','ПРОДУКТЫ','ПРОДУКТЫ','','','ВЫПЕЧКА','БУКЕТЫ','КНИГИ','ИНВЕНТАРЬ','ФОТО','ТЕХНИКА']
 const shopInks=['#006967','#823823','#c93820','#994522','#00714d','#234da1','','','#94311b','#864275','#106268','#104594','#644a87','#163453']
@@ -4629,9 +4642,14 @@ paths.trade='<path d="M4 13v8h16v-8M3 4h18l1 5a2.5 2.5 0 0 1-5 0 2.5 2.5 0 0 1-5
 holdings.forEach((v,i)=>{
     if(v.placeId)return
     v.z=v.bz+24
+    if(i===techIndex)return
     const store=v.kind===2
     spots.push({id:'shop'+i,index:i,x:v.x,z:v.z,yaw:0,icon:'trade',name:(store?'24/7 · ':'')+v.name,place:'«'+v.name+'» · '+v.at,color:'#81e9ae',act:store?'Войти в 24/7':'Управлять точкой',info:store?'Внутри у кассы продаются ремкомплекты. Чтобы купить сам магазин, открой «Бизнес» в телефоне.':'Бизнес можно купить и собирать выручку. Прибыль копится и в твоё отсутствие.',pay:rub(v.price)})
 })
+const techSite=holdings[techIndex]
+const techSpot={id:'shop'+techIndex,index:techIndex,x:techSite.x,z:techSite.z,yaw:0,icon:'mechanic',name:'Техцентр',place:'Техцентр «Импульс»',color:'#53edda',act:'В техцентр',info:'Установка прошивок от 1 000 ₽. Техцентр можно купить как бизнес.',pay:rub(techSite.price)+' · '+rub(techSite.hour)+' / ч'}
+// Keep a single physical entrance, even when it appears in both GPS categories.
+spots.splice(spots.findIndex(a=>a.index!=null),0,techSpot)
 const tillCap=8*3600000
 function till(i,now=Date.now()){
     const v=holdings[i],book=deeds[v.key]
@@ -4647,21 +4665,25 @@ function business(i=offerIndex,confirm=false){
     }
     const v=holdings[i],book=deeds[v.key],now=Date.now()
     offerIndex=i;buying=confirm&&!book&&v.price<=account.cash
+    const counter=i===techIndex&&!tradeFrom&&mode==='street'
     const types=shopTypes.map((name,k)=>btn('branch'+k,name,k===v.kind?'chosen':'')).join('')
     const rows=holdings.map((item,k)=>{
         if(item.kind!==v.kind)return ''
         return btn('address'+k,'<div><strong>«'+item.name+'»</strong><small>'+item.at+'</small></div><b>'+(deeds[item.key]?'В собственности':rub(item.price))+'</b>',k===i?'chosen':'')
     }).join('')
-    const route=['home','street'].includes(mode)&&!task?btn('visitShop',driving?'Проложить маршрут':'Ко входу'):''
+    const route=!counter&&['home','street'].includes(mode)&&!task?btn('visitShop',driving?'Проложить маршрут':'Ко входу'):''
+    const tune=i===techIndex&&!buying&&!task&&['home','street'].includes(mode)&&(!driving||atTechDoor())?
+        btn('techTune',icon('mechanic')+' Прошивки · '+models[driving?auto.id:account.motor].title,'techTune'):''
     const sale=buying?'<p>Купить «'+v.name+'»? Останется '+rub(account.cash-v.price)+'.</p><div class="pair">'+btn('address'+i,'Отмена')+btn('signDeed','Подтвердить','yellow')+'</div>':
         account.cash>=v.price?btn('askDeed','Купить за '+rub(v.price),'yellow'):'<div class="missing">Не хватает '+rub(v.price-account.cash)+'</div>'
     const collect=Object.keys(deeds).length&&!buying?btn('cashOut','Забрать со всех точек <span id="allTills">'+rub(allTills(now))+'</span>','collect'):''
-    openMenu('trade','<div class="row"><h2>Бизнес</h2><b class="earned">'+rub(account.cash)+'</b></div>'+
-        '<div class="options">'+types+'</div><div class="lots">'+rows+'</div>'+
+    openMenu('trade','<div class="row"><h2>'+(counter?'Техцентр':'Бизнес')+'</h2><b class="earned">'+rub(account.cash)+'</b></div>'+
+        (counter?'<div class="techIdentity"><strong>Импульс</strong><span>Западное шоссе · '+(book?'В собственности':'Установка прошивок')+'</span></div>':
+        '<div class="options">'+types+'</div><div class="lots'+(v.kind===3?' companies':'')+'">'+rows+'</div>')+
         '<div class="tour">'+row('Чистая прибыль',rub(v.hour)+' / ч','earned')+
         (book?row('В кассе','<span id="liveTill">'+rub(till(i,now))+'</span>')+row('Уже получено',rub(book.received)):'')+'</div>'+
         '<p class="terms">Доход идёт и вне игры. В каждой кассе помещается выручка за 8 часов.</p>'+
-        (book?'':sale)+collect+(!buying?'<div class="pair">'+btn('tradeBack','Назад')+route+'</div>':''))
+        tune+(book?'':sale)+collect+(!buying?'<div class="pair">'+btn('tradeBack',counter?(driving?'На дорогу':'На улицу'):'Назад')+route+'</div>':''))
     lastTill=-1
     renderMarket()
 }
@@ -4677,7 +4699,11 @@ function renderMarket(){
     const width=6.9+min(2,v.kind)*1.9,range=max(5.74,width*innerHeight/(max(1,w)*1.135))
     eye.position.set(v.x-range*.31,2.52+v.kind*.27,v.bz+22+range)
     eye.lookAt(v.x,1.97,v.bz+21.1)
-    if(v.placeId){
+    if(v===techSite){
+        const back=max(10.3,range*1.14)
+        eye.position.set(v.x-back*.29,3.35,v.z+back)
+        eye.lookAt(v.x,2.38,v.z-2.27)
+    }else if(v.placeId){
         const d=v.placeId==='cars'?1:-1
         eye.position.set(v.x-d*6.8,3.54,v.z+d*range*1.41)
         eye.lookAt(v.x,3.12,v.z-d*3.86)
@@ -4695,7 +4721,8 @@ function tradeBack(){
     if(mode==="street")courier.street(0,walker)
     const from=tradeFrom
     dirty=true
-    if(from==='dealer')dealer(item)
+    if(from==='firmware'){dealer(item);ecuPanel(ecuKey(item))}
+    else if(from==='dealer')dealer(item)
     else if(from==='estate')realtor(item)
     else if(from==='phone')leisureMenu()
     else if(from==='map')mapMenu()
@@ -4704,10 +4731,15 @@ function tradeBack(){
 }
 function tradeCommand(code){
     if(code==='ownDealer'||code==='ownAgency'){business(code==='ownDealer'?6:7);return true}
+    if(code==='techGPS'&&!task){techMapTab=3;mapPick=techSpot.id;mapMenu();return true}
     if(code==='market'){business();return true}
     if(overlay!=='trade')return false
     const i=offerIndex,v=holdings[i]
-    if(code==='tradeBack')tradeBack()
+    if(code==='techTune'&&i===techIndex&&!buying&&!task&&['home','street'].includes(mode)&&(!driving||atTechDoor())){
+        dealer(driving?auto.id:account.motor)
+        ecuFromCenter=true
+        ecuPanel(ecuKey(item))
+    }else if(code==='tradeBack')tradeBack()
     else if(/^branch[0-6]$/.test(code))business(2*Number(code.slice(-1)))
     else if(/^address\d+$/.test(code)&&holdings[+code.slice(7)])business(+code.slice(7))
     else if(code==='askDeed')business(i,true)
@@ -5316,6 +5348,75 @@ function counterCard(kind){
     })
 }
 let spill,warmGlass
+function buildTechCenter(s,v){
+    const g=group(s,v.x,.111,v.z-1.6)
+    g.userData.store=g.userData.commerce=true
+    const metal=0x304355,trim=0x111f2a,white=0xe6edf2,teal=shine(0x56f5d6)
+    box(g,metal,0,2.38,-3.22,12,4.76,6.1)
+    solid(g,0,-3.06,12.12,6.44)
+    box(g,trim,0,4.76,-3,12.19,.15,6.48)
+    box(g,0x69767a,0,.19,-2.97,12.06,.38,6.12)
+    for(let i=0;i<38;i++)box(g,0x425968,-5.95+.32*i,2.15,-.125,.045,4.28,.13)
+    for(const side of [-1,1]){
+        for(let i=0;i<17;i++)box(g,0x425968,side*6,2.4,-.17-i*.37,.12,4.6,.044)
+        box(g,teal,side*6.07,3.8,-3,.03,.075,6.1)
+        box(g,trim,side*5.96,2.18,-.03,.22,4.37,.38)
+        box(g,0x859099,side*3.86,5,-3.45,1.58,.65,1.43)
+        for(let i=0;i<6;i++)box(g,trim,side*3.86,4.8+i*.072,-2.727,1.33,.034,.02)
+    }
+    const sign=canvasMat(1536,160,(c,w,h)=>{
+        c.fillStyle='#0a1f2c';c.fillRect(0,0,w,h)
+        c.fillStyle='#57ffdb'
+        for(let j=0;j<3;j++){
+            const x=43+j*44
+            c.beginPath();c.moveTo(x,126);c.lineTo(x+38,34);c.lineTo(x+69,34);c.lineTo(x+31,126);c.fill()
+        }
+        c.textBaseline='middle'
+        c.font='italic 900 101px DejaVu Sans,Arial';c.fillText('ИМПУЛЬС',249,88,638)
+        c.fillStyle='#c9d6dd';c.fillRect(884,29,3,102)
+        c.font='700 81px DejaVu Sans,Arial';c.fillText('ТЕХЦЕНТР',942,87,540)
+    })
+    box(g,trim,0,4.112,.12,12.18,1.24,.5)
+    face(g,sign,0,4.12,.378,12.02,1.19)
+    box(g,teal,0,3.502,.38,12.16,.045,.09)
+    box(g,trim,0,3.38,.349,12.23,.154,1.216)
+    for(const [j,x] of [-3.79,.32].entries()){
+        box(g,trim,x,1.63,.011,3.84,3.26,.354)
+        for(let i=0;i<14;i++)box(g,i%2?0x72838a:0x758890,x,.126+.217*i,.195,3.55,.208,.08)
+        for(const k of [-1,0,1]){
+            box(g,trim,x+1.12*k,1.804,.242,1.024,.572,.018)
+            box(g,0x204356,x+1.12*k,1.804,.26,.954,.495,.019)
+            face(g,warmGlass,x+1.12*k,1.804,.279,.932,.472)
+            box(g,shine(0xa6dbed),x+1.12*k,1.947,.283,.794,.023,.02)
+        }
+        label(g,'0'+(j+1),x-1.4,2.726,.263,.53,.398,'#1a303d','#71ffdb')
+        box(g,shine(0xf8fdff),x,3.291,.71,2.81,.049,.12)
+        signLamps.push([v3(v.x+x,3.32,v.z-.74),0x92e5ff,2])
+        for(const k of [-1,1]){
+            const u=x+k*1.615
+            box(g,white,u,.029,3.03,.074,.018,5.08)
+            for(let t=0;t<3;t++)box(g,0xf1bd3c,u,.062+t*.21,.28,.18,.091,.053)
+        }
+        for(const k of [-1,1])box(g,white,x+k*.281,.03,2.96,.736,.012,.097,k*.613)
+    }
+    box(g,trim,4.08,1.613,.05,3.29,3.226,.344)
+    for(const x of [3.15,4.94]){
+        box(g,0x26546a,x,1.365,.254,1.363,2.52,.092)
+        face(g,warmGlass,x,1.365,.31,1.361,2.52)
+        box(g,teal,x,1.132,.325,1.36,.068,.023)
+    }
+    label(g,'ПРОШИВКИ',4.04,2.836,.292,2.947,.447,'#50dfc9','#10262c')
+    box(g,white,3.653,1.32,.391,.046,.64,.057)
+    box(g,0x738691,3.16,.051,.568,1.575,.098,.68)
+    for(let n=0;n<4;n++){
+        tube(g,0x18202b,5.11,.146+n*.29,.83,.43,.269,.43,20)
+        tube(g,0x293345,5.11,.146+n*.29,.83,.445,.152,.445,20)
+    }
+    tube(g,0x0e171c,5.11,1.154,.83,.284,.018,.284,20)
+    solid(g,5.11,.83,.926,.926)
+    shadow(g,0,.1,15.2,5.61,.013)
+    bake(g)
+}
 function installCommerce(s){
     spill=canvasMat(128,128,c=>{
         const a=c.createRadialGradient(64,64,0,64,64,64)
@@ -5329,6 +5430,7 @@ function installCommerce(s){
     },true,true)
     for(const [i,v] of holdings.map((v,i)=>i===6?{kind:0,name:'Маяк',x:163,bz:-304}:v).entries()){
         if(i===7)continue
+        if(v===techSite){buildTechCenter(s,v);continue}
         const {x,bz}=v,kind=i>=8?0:v.kind,shop=kind===2,food=kind===1,cab=i===6
         const w=[5.2,6.8,9.6][kind],half=w*.5,accent=cab?0xffbe1d:parseInt(shopGold[i].slice(1),16)
         const g=group(s,x,.111,bz+22)
@@ -6439,7 +6541,7 @@ function blockTexture(){
         }
     }
     for(const args of cityBuildings)block(...args)
-    for(const v of holdings.filter(v=>!v.placeId))block(v.x,v.bz+20,v.kind%3,7+2*min(2,v.kind),4,4.15)
+    for(const v of holdings.filter(v=>!v.placeId))block(v.x,v.bz+20,v.kind%3,v===techSite?12:7+2*min(2,v.kind),v===techSite?6:4,v===techSite?5:4.15)
     for(const x of [-71,-53,-36,38,57,79,99])block(x,341,1,10,8,7)
     for(const x of [-195,-171,-147])block(x,389,0,10,8,7)
     for(const x of [51,72,93,116])block(x,498,2,10,8,7)
@@ -9242,6 +9344,7 @@ function phoneHome(){
     const top='<div class="phoneBar"><b>'+timeText(360+minute)+'</b><i></i><b>▮▮▮　5G</b></div><div class="phTop"><div><small>День '+(account.days+1)+' · Ур. '+rank()+'</small><h2>'+rub(account.cash)+'</h2></div>'+btn('resume',icon('close'))+'</div>'
     const call=app('callCab','taxi','Вызвать такси','#ffbe38')+app('callPatrol','police','Полиция','#6db6ff')+app('callRescue','fire','Пожарные','#ff876d')
     let all=app('inventory','bag','Инвентарь','#83dbbd')+app('story','novel','Сюжет','#ffbf58')+app('map','map','Карта','#82d9af')+app('side','flag',task||requests.pending?'Задание':'Просьбы','#dcaff5')+app('market','trade','Бизнес','#72e9d8')
+    if(!task)all+=app('techGPS','mechanic','Техцентр','#7ce2ce')
     if(!driving){
         all+=app('driveCar','car','За руль','#a3c4ff')+app('salon','key','Автосалон','#ffd4a2')+app('realty','home','Риелтор','#ffc2d6')+app('ringDrive','flag','Юг · кольцо','#9ed8bb')+
         app('taxi','taxi','Таксист','#efdc82')+app('busWork','bus','Автобус','#83e1df')+app('stationPolice','police','Патруль','#a6bafa')+app('stationFire','fire','Пожарный','#ffb18e')
@@ -12118,7 +12221,11 @@ function ecuKey(i){
 const firmware=i=>ecuModes[ecuKey(i)]
 function connectECU(i){models[i].tune=ecuKey(i)==='stock'?null:firmware(i)}
 models.forEach((m,i)=>connectECU(i))
-let ecuPreview=null
+let ecuPreview=null,ecuFromCenter=false
+function atTechDoor(){
+    return driving&&!task&&!!models[auto.id]&&abs(auto.speed)<.65&&dist(walker,techSpot)<13
+}
+function techArrival(){return destination===techSpot&&atTechDoor()}
 function ecuPanel(code,installed=false){
     const m=models[item],owned=account.garage[item],active=ecuKey(item),spec=ecuModes[code]
     if(!spec)return
@@ -12130,7 +12237,7 @@ function ecuPanel(code,installed=false){
     }
     const current=owned&&code===active,canPay=account.cash>=spec.fee
     const action=!owned?btn('ecuOwn','К своей машине','yellow'):
-        current?btn('takeCar','Сесть за руль','yellow'):
+        current?(ecuFromCenter?btn('ecuRoad',driving?'На дорогу':'Сесть за руль','yellow'):btn('takeCar','Сесть за руль','yellow')):
         canPay?btn('ecuInstall','Установить за '+rub(spec.fee),'yellow'):
         '<button disabled>Не хватает '+rub(spec.fee-account.cash)+'</button>'
     const status=installed?'Списано '+rub(spec.fee):'На машине · '+firmware(item).name
@@ -12140,12 +12247,22 @@ function ecuPanel(code,installed=false){
         meter('Тяга',spec.torque)+meter('Отклик руля',spec.steering)+meter('Угол заноса',spec.slide/.71)+
         '<small>Относительно заводской настройки</small></div>'+
         (owned?'<b class="earned" role="status">'+status+'</b>':'<p>Для установки купи эту машину или выбери свою.</p>')+
-        '<div class="ecuFooter">'+action+btn('ecuBack','← В автосалон')+'</div>')
+        '<div class="ecuFooter">'+action+(ecuFromCenter?btn('ecuReturn','← В техцентр'):
+            '<div class="pair">'+btn('ecuTrade','Бизнес')+btn('ecuBack','В автосалон')+'</div>')+'</div>')
 }
 function firmwareCommand(code){
     if(!models[item])return
     if(code==='ecuShop')return ecuPanel(ecuKey(item))
     if(!$('modal').querySelector('.ecuSelect'))return
+    if(code==='ecuTrade'||code==='ecuReturn'){
+        const from=ecuFromCenter?tradeFrom:'firmware'
+        business(techIndex);tradeFrom=from
+        return
+    }
+    if(code==='ecuRoad'&&ecuFromCenter){
+        if(driving)return closeLeisure()
+        return seat(true)
+    }
     if(code==='ecuBack')return dealer(item)
     if(code==='ecuOwn'){dealer(account.motor);return ecuPanel(ecuKey(item))}
     if(code.startsWith('ecuMode-')&&Object.hasOwn(ecuModes,code.slice(8)))return ecuPanel(code.slice(8))
