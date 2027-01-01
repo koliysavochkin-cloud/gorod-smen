@@ -12104,11 +12104,11 @@ function gridDraw(d){
 
 // Vehicles keep their original power curve and braking when no profile is fitted.
 const ecuModes={
-    stock:{name:'Заводская',torque:1,response:1,steering:1,grip:1,slide:.71,shift:.42,hint:'Исходные настройки производителя.'},
-    comfort:{name:'Комфорт',torque:.84,response:.66,steering:.78,grip:1.04,slide:.51,shift:.30,hint:'Мягкий старт и плавные повороты. Машина меньше скользит на ручнике.'},
-    sport:{name:'Спорт',torque:1.14,response:1.22,steering:1.14,grip:1.06,slide:.71,shift:.26,hint:'Быстрее разгоняется и точнее входит в повороты.'},
-    drift:{name:'Дрифт',torque:1.08,response:1.16,steering:1.24,grip:.91,slide:.94,shift:.34,drift:true,hint:'Нажми ручник в повороте. Отпусти его и держи газ с поворотом, чтобы продолжить занос. Выпрями руль для выхода.'},
-    plus:{name:'Спорт плюс',torque:1.27,response:1.47,steering:1.27,grip:1.10,slide:.76,shift:.14,hint:'Самый быстрый отклик на газ и руль. Переключения почти не прерывают разгон.'}
+    stock:{fee:1000,name:'Заводская',torque:1,response:1,steering:1,grip:1,slide:.71,shift:.42,hint:'Исходные настройки производителя.'},
+    comfort:{fee:5000,name:'Комфорт',torque:.84,response:.66,steering:.78,grip:1.04,slide:.51,shift:.30,hint:'Мягкий старт и плавные повороты. Машина меньше скользит на ручнике.'},
+    sport:{fee:10000,name:'Спорт',torque:1.14,response:1.22,steering:1.14,grip:1.06,slide:.71,shift:.26,hint:'Быстрее разгоняется и точнее входит в повороты.'},
+    drift:{fee:15000,name:'Дрифт',torque:1.08,response:1.16,steering:1.24,grip:.91,slide:.94,shift:.34,drift:true,hint:'Нажми ручник в повороте. Отпусти его и держи газ с поворотом, чтобы продолжить занос. Выпрями руль для выхода.'},
+    plus:{fee:25000,name:'Спорт плюс',torque:1.27,response:1.47,steering:1.27,grip:1.10,slide:.76,shift:.14,hint:'Самый быстрый отклик на газ и руль. Переключения почти не прерывают разгон.'}
 }
 if(!account.firmware||typeof account.firmware!=='object'||Array.isArray(account.firmware))account.firmware={}
 function ecuKey(i){
@@ -12128,14 +12128,18 @@ function ecuPanel(code,installed=false){
         const value=Math.round(x*100-100)
         return '<div class="ecuMeter"><span>'+title+'</span><i><em style="width:'+Math.min(100,x*68)+'%"></em></i><b>'+(value>0?'+':'')+value+'%</b></div>'
     }
+    const current=owned&&code===active,canPay=account.cash>=spec.fee
     const action=!owned?btn('ecuOwn','К своей машине','yellow'):
-        code!==active?btn('ecuInstall','Установить бесплатно','yellow'):btn('takeCar','Сесть за руль','yellow')
-    openMenu('dealer','<small>Техцентр　/　Прошивки</small><h1>'+m.title+'</h1>'+
+        current?btn('takeCar','Сесть за руль','yellow'):
+        canPay?btn('ecuInstall','Установить за '+rub(spec.fee),'yellow'):
+        '<button disabled>Не хватает '+rub(spec.fee-account.cash)+'</button>'
+    const status=installed?'Списано '+rub(spec.fee):'На машине · '+firmware(item).name
+    openMenu('dealer','<small class="ecuHeading">Техцентр / Прошивки<span>Баланс '+rub(account.cash)+'</span></small><h1>'+m.title+'</h1>'+
         '<div class="ecuSelect">'+['comfort','sport','drift','plus','stock'].map(option).join('')+'</div>'+
-        '<div class="ecuDetails"><strong>'+spec.name+'</strong><p>'+spec.hint+'</p>'+
+        '<div class="ecuDetails"><strong class="ecuHeading">'+spec.name+'<span>'+(current?'Установлена':rub(spec.fee))+'</span></strong><p>'+spec.hint+'</p>'+
         meter('Тяга',spec.torque)+meter('Отклик руля',spec.steering)+meter('Угол заноса',spec.slide/.71)+
         '<small>Относительно заводской настройки</small></div>'+
-        (owned?'<b class="earned" role="status">'+(installed?'Установлено':'На машине')+' · '+firmware(item).name+'</b>':'<p>Для установки купи эту машину или выбери свою.</p>')+
+        (owned?'<b class="earned" role="status">'+status+'</b>':'<p>Для установки купи эту машину или выбери свою.</p>')+
         '<div class="ecuFooter">'+action+btn('ecuBack','← В автосалон')+'</div>')
 }
 function firmwareCommand(code){
@@ -12146,6 +12150,10 @@ function firmwareCommand(code){
     if(code==='ecuOwn'){dealer(account.motor);return ecuPanel(ecuKey(item))}
     if(code.startsWith('ecuMode-')&&Object.hasOwn(ecuModes,code.slice(8)))return ecuPanel(code.slice(8))
     if(code!=='ecuInstall'||!account.garage[item]||!Object.hasOwn(ecuModes,ecuPreview))return
+    if(ecuKey(item)===ecuPreview)return
+    const fee=ecuModes[ecuPreview].fee
+    if(!(account.cash>=fee))return ecuPanel(ecuPreview)
+    account.cash-=fee
     account.firmware[models[item].kind]=ecuPreview
     connectECU(item)
     save();tone(604,.08);tone(839,.12,.06,'triangle',.08)

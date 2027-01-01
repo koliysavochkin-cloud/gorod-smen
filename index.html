@@ -1128,6 +1128,14 @@ time[data-grid-time=short]:not(:empty){display:inline-block;margin-left:6px;font
 .ecuSelect{display:grid;grid-template-columns:1fr 1fr;gap:6px}
 #shade.dealer .ecuSelect button{padding:0 4px;min-height:38px;font-size:14px}
 .ecuSelect button:last-child{grid-column:span 2}
+.ecuHeading{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.ecuHeading span{color:#8ce4cb;letter-spacing:normal;text-transform:none;font-size:14px;font-variant-numeric:tabular-nums}
+small.ecuHeading{font-size:11px;letter-spacing:.08em}
+.ecuFooter button:disabled{opacity:1;color:#ffac94;background:#381f25;border-color:#804842}
+@media(max-height:575px){
+    small.ecuHeading{font-size:10px}
+    .ecuHeading span{font-size:12px}
+}
 .ecuDetails{padding:14px;background:#051b27;border-radius:12px}
 .ecuDetails>strong{font-size:1.17em}
 #shade.dealer .ecuDetails p{margin:7px 0 13px;color:#c4dbe2}
@@ -1470,7 +1478,7 @@ window.cityBoot=(()=>{
             performance.mark('gorod-start')
             bar.removeAttribute('value')
             await Promise.all([script('three.js?v=20'),get('home')])
-            await script('game.js?v=28')
+            await script('game.js?v=29')
             if(!el('load').hidden)throw Error('Проверь поддержку WebGL и аппаратное ускорение браузера.')
             performance.mark('gorod-home')
             const results=await Promise.allSettled(keys.map(get))
